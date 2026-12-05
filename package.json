@@ -1,0 +1,23 @@
+{
+  "name": "followcue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "随声字幕 (FollowCue) — YouTube 可自定义英中双语随声字幕扩展",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^18.19.67",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
