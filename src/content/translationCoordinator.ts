@@ -1,3 +1,5 @@
+import { isExtensionContextValid } from '../platform/runtime';
+import { resolveTranslationDirection } from './captionSource';
 import {
   computeTokensFingerprint,
   createTokenBatches,
@@ -18,6 +20,7 @@ import type {
   CaptionTrackInfo,
   PlayerRuntimeState,
   SubtitleCue,
+  TranslationDirection,
 } from '../shared/types';
 
 type BatchState = 'idle' | 'inflight' | 'done' | 'failed';
@@ -42,6 +45,7 @@ export class TranslationCoordinator {
   private sessionId = '';
   private videoId = '';
   private track: CaptionTrackInfo | null = null;
+  private direction: TranslationDirection = 'to-zh';
   private tokens: AtomicToken[] = [];
   private tokensFingerprint = '';
   private batches: TokenBatch[] = [];
@@ -77,6 +81,7 @@ export class TranslationCoordinator {
     this.sessionId = `${params.videoId}::${params.track.id}::s${sessionSeq++}`;
     this.videoId = params.videoId;
     this.track = params.track;
+    this.direction = resolveTranslationDirection(params.track.languageCode);
     this.tokens = params.tokens;
     this.tokensFingerprint = computeTokensFingerprint(params.tokens);
     this.batches = createTokenBatches(params.tokens);
@@ -89,7 +94,7 @@ export class TranslationCoordinator {
     // Populate immediate raw English fallback cues for every batch
     for (const batch of this.batches) {
       const slice = params.tokens.slice(batch.startId, batch.endId + 1);
-      const rawCues = buildRawFallbackCues(slice, params.track.kind);
+      const rawCues = buildRawFallbackCues(slice, params.track.kind, this.direction);
       this.batchCues.set(batch.batchIndex, rawCues);
       this.batchFallbackRanges.set(
         batch.batchIndex,
@@ -109,7 +114,7 @@ export class TranslationCoordinator {
       this.haltedByAuthError = true;
       this.callbacks.onStateChanged(
         'missing_key',
-        `未填写 ${this.activeProviderLabel} API Key，当前先显示英文（点击此处去配置）`,
+        `未填写 ${this.activeProviderLabel} API Key，当前先显示原声字幕（点击此处去配置）`,
         { tone: 'warning', autoHideMs: 8000, actionSection: 'model' },
       );
       return;
@@ -176,6 +181,8 @@ export class TranslationCoordinator {
         videoId: this.videoId,
         trackId: this.track.id,
         trackKind: this.track.kind,
+        sourceLanguageCode: this.track.languageCode,
+        direction: this.direction,
         tokensFingerprint: this.tokensFingerprint,
         batchIndex,
         priority,
@@ -212,6 +219,7 @@ export class TranslationCoordinator {
           batch.endId,
           resp.segments,
           this.filterAmbientSounds,
+          this.direction,
         );
         this.batchCues.set(batchIndex, segmentedCues);
         this.batchStates.set(batchIndex, 'done');
@@ -284,10 +292,11 @@ export class TranslationCoordinator {
     }
 
     if (doneCount > 0) {
+      const dirDesc = this.direction === 'zh-to-en' ? '中→英' : `${this.track?.languageCode ?? '原声'}→中`;
       const msg =
         inflightCount > 0
-          ? `双语字幕已就绪（已预载 ${doneCount}/${this.batches.length} 段）`
-          : `双语字幕已就绪（${doneCount}/${this.batches.length} 段${fromCache ? ' · 命中缓存' : ''}）`;
+          ? `双语已就绪 (${dirDesc} · 已预载 ${doneCount}/${this.batches.length} 段)`
+          : `双语已就绪 (${dirDesc} · ${doneCount}/${this.batches.length} 段${fromCache ? ' · 命中缓存' : ''})`;
       this.callbacks.onStateChanged(
         'ready',
         msg,
@@ -319,7 +328,7 @@ export class TranslationCoordinator {
   }
 
   private async sendToBackground(req: RuntimeRequest): Promise<RuntimeResponse | null> {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+    if (!isExtensionContextValid()) {
       return null;
     }
     try {
@@ -327,6 +336,10 @@ export class TranslationCoordinator {
     } catch {
       return null;
     }
+  }
+
+  public getDirection(): TranslationDirection {
+    return this.direction;
   }
 
   public getTranslatedBatchCount(): number {

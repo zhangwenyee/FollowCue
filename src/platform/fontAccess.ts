@@ -1,4 +1,5 @@
 import { SMILEY_SANS_FAMILY } from '../shared/defaults';
+import { isExtensionContextValid } from './runtime';
 
 const LOCAL_FONTS_STORAGE_KEY = 'followcue_local_fonts_v1';
 
@@ -35,29 +36,46 @@ export function supportsQueryLocalFonts(): boolean {
 }
 
 export async function getCachedLocalFonts(): Promise<string[]> {
-  if (typeof chrome === 'undefined' || !chrome.storage?.local) {
+  if (!isExtensionContextValid() || !chrome.storage?.local) {
     return [];
   }
-  const data = await chrome.storage.local.get(LOCAL_FONTS_STORAGE_KEY);
-  const list = data[LOCAL_FONTS_STORAGE_KEY];
-  return Array.isArray(list) ? (list as string[]) : [];
+  try {
+    const data = await chrome.storage.local.get(LOCAL_FONTS_STORAGE_KEY);
+    const list = data[LOCAL_FONTS_STORAGE_KEY];
+    return Array.isArray(list) ? (list as string[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function subscribeLocalFonts(listener: (fonts: string[]) => void): () => void {
-  if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) {
+  if (!isExtensionContextValid() || !chrome.storage?.onChanged) {
     return () => {};
   }
   const handler = (
     changes: { [key: string]: chrome.storage.StorageChange },
     areaName: string,
   ) => {
+    if (!isExtensionContextValid()) return;
     if (areaName === 'local' && changes[LOCAL_FONTS_STORAGE_KEY]) {
       const next = changes[LOCAL_FONTS_STORAGE_KEY].newValue;
       listener(Array.isArray(next) ? (next as string[]) : []);
     }
   };
-  chrome.storage.onChanged.addListener(handler);
-  return () => chrome.storage.onChanged.removeListener(handler);
+  try {
+    chrome.storage.onChanged.addListener(handler);
+    return () => {
+      try {
+        if (isExtensionContextValid()) {
+          chrome.storage.onChanged.removeListener(handler);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+  } catch {
+    return () => {};
+  }
 }
 
 /**

@@ -12,8 +12,27 @@ export interface ValidationResult {
   error?: string;
 }
 
+const CJK_ADJACENT_SPACE_RE =
+  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])/gu;
+
+export function joinTokensNaturally(tokens: AtomicToken[]): string {
+  return tokens
+    .map((t) => t.text)
+    .join(' ')
+    .replace(CJK_ADJACENT_SPACE_RE, '')
+    .replace(/\s+([,.?!;:，。？！；：、]+)/g, '$1')
+    .trim();
+}
+
+/**
+ * Unicode-aware normalization retaining letters & digits across all scripts
+ * (English, accented European languages, Chinese Hanzi, Japanese Kana, Korean Hangul, etc.).
+ */
 export function normalizeAlphaNumeric(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /**
@@ -67,7 +86,7 @@ export function validateModelSegments(
 }
 
 /**
- * Returns model-punctuated English text ONLY if it preserves the exact spoken words and order;
+ * Returns model-punctuated source text ONLY if it preserves the exact spoken words/characters and order;
  * otherwise falls back to joining the raw source tokens verbatim.
  */
 export function resolveSafeEnglishText(
@@ -76,12 +95,7 @@ export function resolveSafeEnglishText(
   endId: number,
   enPunctuated?: string,
 ): string {
-  const rawJoined = tokens
-    .slice(startId, endId + 1)
-    .map((t) => t.text)
-    .join(' ')
-    .replace(/\s+([,.?!;:]+)/g, '$1')
-    .trim();
+  const rawJoined = joinTokensNaturally(tokens.slice(startId, endId + 1));
 
   if (!enPunctuated || !enPunctuated.trim()) {
     return rawJoined;

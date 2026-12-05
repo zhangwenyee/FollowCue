@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "随声字幕 · FollowCue",
-  "version": "0.2.0",
-  "description": "在 YouTube 英文视频上显示按完整语义断句、开口出现句尾清屏的可自定义英中双语字幕。",
+  "version": "0.2.2",
+  "description": "YouTube 智能原声双语随声字幕：按完整语义断句，开口即现、句尾清屏，支持外语译中与原声中译英。",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

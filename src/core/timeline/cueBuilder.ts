@@ -1,6 +1,12 @@
+import type {
+  AtomicToken,
+  SubtitleCue,
+  TrackKind,
+  TranslationDirection,
+} from '../../shared/types';
 import { filterNonSpeechText } from '../parser/nonSpeechFilter';
-import type { AtomicToken, SubtitleCue, TrackKind } from '../../shared/types';
 import {
+  joinTokensNaturally,
   type RawModelSegment,
   resolveSafeEnglishText,
   validateModelSegments,
@@ -20,24 +26,20 @@ const CLAUSE_BREAK_WORDS = new Set([
   'where',
   'since',
   'unless',
+  'mais',
+  'parce',
+  'quand',
+  'comme',
 ]);
 
-function joinTokenRange(tokens: AtomicToken[], startIdx: number, endIdx: number): string {
-  return tokens
-    .slice(startIdx, endIdx + 1)
-    .map((t) => t.text)
-    .join(' ')
-    .replace(/\s+([,.?!;:]+)/g, '$1')
-    .trim();
-}
-
 /**
- * Builds clean initial SubtitleCues directly from parsed source tokens (used in M1
- * and as immediate English fallback while awaiting LLM segmentation in M2).
+ * Builds clean initial SubtitleCues directly from parsed source tokens
+ * (used as immediate source-language display while awaiting LLM segmentation).
  */
 export function buildRawFallbackCues(
   tokens: AtomicToken[],
   kind: TrackKind,
+  direction: TranslationDirection = 'to-zh',
 ): SubtitleCue[] {
   if (tokens.length === 0) return [];
 
@@ -48,17 +50,16 @@ export function buildRawFallbackCues(
       ranges.push({ startIdx: i, endIdx: i });
     }
   } else {
-    // Group word-level tokens by pauses, punctuation, and readable clause lengths
     let groupStart = 0;
     for (let i = 0; i < tokens.length; i++) {
       const curr = tokens[i];
       const next = i + 1 < tokens.length ? tokens[i + 1] : null;
       const wordCount = i - groupStart + 1;
 
-      const endsWithStrongPunct = /[.?!]["'”’)\]]*$/.test(curr.text);
-      const endsWithComma = /[,;:—]["'”’)\]]*$/.test(curr.text);
+      const endsWithStrongPunct = /[.?!。？！]["'”’）)\]]*$/.test(curr.text);
+      const endsWithComma = /[,;:—，；：、]["'”’）)\]]*$/.test(curr.text);
       const silenceGapMs = next ? next.startMs - curr.effectiveEndMs : Infinity;
-      const nextLower = next ? next.text.toLowerCase().replace(/[^a-z]/g, '') : '';
+      const nextLower = next ? next.text.toLowerCase().replace(/[^\p{L}]/gu, '') : '';
 
       const shouldSplit =
         !next ||
@@ -90,7 +91,8 @@ export function buildRawFallbackCues(
       startMs: first.startMs,
       endMs,
       rawEndMs: last.rawEndMs,
-      en: joinTokenRange(tokens, range.startIdx, range.endIdx),
+      en: joinTokensNaturally(tokens.slice(range.startIdx, range.endIdx + 1)),
+      direction,
       zhStatus: 'none',
       precisionStart: first.precisionStart,
       precisionEnd: last.precisionEnd,
@@ -108,6 +110,7 @@ export function buildSegmentedCues(
   batchEndId: number,
   segments: RawModelSegment[],
   filterAmbientSounds = true,
+  direction: TranslationDirection = 'to-zh',
 ): SubtitleCue[] {
   const validation = validateModelSegments(batchStartId, batchEndId, segments);
   if (!validation.valid) {
@@ -141,6 +144,7 @@ export function buildSegmentedCues(
       zh: filterAmbientSounds
         ? filterNonSpeechText(seg.zh, true) || seg.zh.trim()
         : seg.zh.trim(),
+      direction,
       zhStatus: 'ready',
       precisionStart: first.precisionStart,
       precisionEnd: last.precisionEnd,

@@ -30,6 +30,7 @@ export interface CachedBatchRecord {
 export interface CacheKeyParams {
   videoId: string;
   trackId: string;
+  direction?: string;
   tokensFingerprint: string;
   providerId: string;
   model: string;
@@ -43,6 +44,7 @@ export function buildBatchCacheKey(p: CacheKeyParams): string {
   return [
     p.videoId,
     p.trackId,
+    p.direction ?? 'to-zh',
     p.tokensFingerprint,
     p.providerId,
     p.model.trim().toLowerCase(),

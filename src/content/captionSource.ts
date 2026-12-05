@@ -3,55 +3,152 @@ import {
   type ContentToMainCommand,
   type MainToContentEvent,
 } from '../shared/messages';
-import type { CaptionTrackInfo, Json3Payload } from '../shared/types';
+import type {
+  CaptionTrackInfo,
+  Json3Payload,
+  TranslationDirection,
+} from '../shared/types';
 
 const HIDE_NATIVE_CLASS = 'fc-hide-native-captions';
 const HIDE_NATIVE_STYLE_ID = 'followcue-native-caption-style';
 
-export function isEnglishLanguageCode(lang: string): boolean {
-  const normalized = lang.trim().toLowerCase();
-  return normalized === 'en' || normalized.startsWith('en-');
+const LANGUAGE_NAMES_ZH: Record<string, string> = {
+  en: '英语',
+  zh: '中文',
+  ja: '日语',
+  ko: '韩语',
+  fr: '法语',
+  de: '德语',
+  es: '西班牙语',
+  pt: '葡萄牙语',
+  ru: '俄语',
+  it: '意大利语',
+  ar: '阿拉伯语',
+  hi: '印地语',
+  th: '泰语',
+  vi: '越南语',
+  id: '印尼语',
+};
+
+export function getPrimaryLanguageSubtag(lang: string): string {
+  const lower = lang.trim().toLowerCase();
+  if (!lower) return '';
+  if (lower === 'yue' || lower.startsWith('zh')) {
+    return 'zh';
+  }
+  return lower.split('-')[0];
 }
 
-function scoreEnglishTrack(track: CaptionTrackInfo): number {
-  let score = track.kind === 'manual' ? 100 : 10;
-  const lang = track.languageCode.toLowerCase();
-  if (lang === 'en') score += 8;
-  else if (lang === 'en-us' || lang === 'en-gb') score += 6;
-  else score += 3;
+export function isChineseLanguageCode(lang: string): boolean {
+  return getPrimaryLanguageSubtag(lang) === 'zh';
+}
+
+export function isEnglishLanguageCode(lang: string): boolean {
+  return getPrimaryLanguageSubtag(lang) === 'en';
+}
+
+export function resolveTranslationDirection(sourceTrackLang: string): TranslationDirection {
+  return isChineseLanguageCode(sourceTrackLang) ? 'zh-to-en' : 'to-zh';
+}
+
+function scoreSourceTrack(
+  track: CaptionTrackInfo,
+  primaryAudioSubtag: string | null,
+): number {
+  let score = 0;
+  const subtag = getPrimaryLanguageSubtag(track.languageCode);
+  const lower = track.languageCode.trim().toLowerCase();
+
+  if (primaryAudioSubtag && subtag === primaryAudioSubtag) {
+    score += 1000;
+  } else if (!primaryAudioSubtag && subtag === 'en') {
+    score += 500;
+  } else if (subtag === 'en') {
+    // Useful fallback when a foreign video has no native track and only provides English subtitles
+    score += 200;
+  }
+
+  // Prefer creator manual track over ASR within the same language tier
+  score += track.kind === 'manual' ? 100 : 20;
+
+  // Within Chinese tracks, prefer Simplified Chinese slightly ahead of Traditional if both exist
+  if (subtag === 'zh') {
+    if (lower === 'zh-hans' || lower === 'zh-cn' || lower === 'zh') {
+      score += 8;
+    } else {
+      score += 4;
+    }
+  } else if (subtag === 'en') {
+    if (lower === 'en' || lower === 'en-us' || lower === 'en-gb') {
+      score += 6;
+    }
+  }
+
   return score;
 }
 
-export function filterAndSortEnglishTracks(allTracks: CaptionTrackInfo[]): CaptionTrackInfo[] {
-  const seen = new Set<string>();
-  const english: CaptionTrackInfo[] = [];
+export function formatTrackDisplayLabel(
+  track: CaptionTrackInfo,
+  isOriginalLang: boolean,
+): string {
+  const subtag = getPrimaryLanguageSubtag(track.languageCode);
+  const langZh = LANGUAGE_NAMES_ZH[subtag] ?? track.languageCode;
+  const originTag = isOriginalLang ? '原声 · ' : '';
+  const kindTag = track.kind === 'asr' ? '自动生成' : '创作者';
+  return `${originTag}${langZh} · ${kindTag} (${track.languageCode})`;
+}
 
+/**
+ * Ranks all available caption tracks so the video's true original spoken language
+ * track comes first (preventing back-translation of translated English tracks on Chinese/foreign videos).
+ */
+export function rankAvailableSourceTracks(
+  allTracks: CaptionTrackInfo[],
+  detectedAudioLanguage?: string | null,
+): CaptionTrackInfo[] {
+  const seen = new Set<string>();
+  const primaryAudioSubtag = detectedAudioLanguage
+    ? getPrimaryLanguageSubtag(detectedAudioLanguage)
+    : null;
+
+  const list: CaptionTrackInfo[] = [];
   for (const track of allTracks) {
-    if (!isEnglishLanguageCode(track.languageCode)) continue;
+    if (!track.languageCode.trim()) continue;
     if (seen.has(track.id)) continue;
     seen.add(track.id);
-    english.push({
+
+    const subtag = getPrimaryLanguageSubtag(track.languageCode);
+    const isOrig = Boolean(primaryAudioSubtag && subtag === primaryAudioSubtag);
+
+    list.push({
       ...track,
-      name: formatEnglishTrackLabel(track),
+      rawName: track.rawName ?? track.name,
+      isOriginalLanguage: isOrig,
+      name: formatTrackDisplayLabel(track, isOrig),
     });
   }
 
-  return english.sort((a, b) => scoreEnglishTrack(b) - scoreEnglishTrack(a));
+  return list.sort(
+    (a, b) =>
+      scoreSourceTrack(b, primaryAudioSubtag) - scoreSourceTrack(a, primaryAudioSubtag),
+  );
 }
 
-export function formatEnglishTrackLabel(track: CaptionTrackInfo): string {
-  if (track.kind === 'asr') {
-    return `英文 · 自动生成 (${track.languageCode})`;
-  }
-  const cleanName = track.name.replace(/\s*\(auto-generated\)\s*/i, '').trim();
-  return cleanName
-    ? `英文 · 创作者 (${cleanName})`
-    : `英文 · 创作者 (${track.languageCode})`;
+// Backward-compatible export alias used by earlier unit tests when no audio language is specified
+export function filterAndSortEnglishTracks(allTracks: CaptionTrackInfo[]): CaptionTrackInfo[] {
+  return rankAvailableSourceTracks(
+    allTracks.filter((t) => isEnglishLanguageCode(t.languageCode)),
+    'en',
+  );
 }
 
 export interface CaptionSourceCallbacks {
   onPlayerTransitioning?: (videoId: string | null) => void;
-  onTracksUpdated: (videoId: string | null, englishTracks: CaptionTrackInfo[]) => void;
+  onTracksUpdated: (
+    videoId: string | null,
+    rankedTracks: CaptionTrackInfo[],
+    detectedAudioLanguage: string | null,
+  ) => void;
   onTimedTextLoaded: (
     videoId: string | null,
     track: CaptionTrackInfo,
@@ -62,7 +159,8 @@ export interface CaptionSourceCallbacks {
 
 export class CaptionSourceManager {
   private callbacks: CaptionSourceCallbacks;
-  private englishTracks: CaptionTrackInfo[] = [];
+  private availableTracks: CaptionTrackInfo[] = [];
+  private detectedAudioLanguage: string | null = null;
   private activeTrack: CaptionTrackInfo | null = null;
   private savedNativeTrack: Record<string, unknown> | null = null;
   private hasSavedNativeState = false;
@@ -111,8 +209,16 @@ export class CaptionSourceManager {
         this.savedNativeTrack = data.currentNativeTrack ?? null;
         this.hasSavedNativeState = true;
       }
-      this.englishTracks = filterAndSortEnglishTracks(data.tracks ?? []);
-      this.callbacks.onTracksUpdated(data.videoId ?? this.currentVideoId, this.englishTracks);
+      this.detectedAudioLanguage = data.detectedAudioLanguage ?? null;
+      this.availableTracks = rankAvailableSourceTracks(
+        data.tracks ?? [],
+        this.detectedAudioLanguage,
+      );
+      this.callbacks.onTracksUpdated(
+        data.videoId ?? this.currentVideoId,
+        this.availableTracks,
+        this.detectedAudioLanguage,
+      );
       return;
     }
 
@@ -120,32 +226,20 @@ export class CaptionSourceManager {
       if (data.videoId && this.currentVideoId && data.videoId !== this.currentVideoId) {
         return;
       }
-      const lang = data.languageCode ?? '';
-      if (!isEnglishLanguageCode(lang)) return;
+      const lang = (data.languageCode ?? '').trim();
+      if (!lang) return;
 
       const matched =
         (this.activeTrack &&
           (this.activeTrack.vssId === data.vssId ||
             (this.activeTrack.languageCode === lang && this.activeTrack.kind === data.kind)))
           ? this.activeTrack
-          : this.englishTracks.find(
+          : this.availableTracks.find(
               (t) => t.vssId === data.vssId || (t.languageCode === lang && t.kind === data.kind),
-            ) ?? {
-              id: data.vssId || `${lang}:${data.kind}`,
-              languageCode: lang,
-              name: formatEnglishTrackLabel({
-                id: '',
-                languageCode: lang,
-                name: data.name ?? '',
-                kind: data.kind === 'asr' ? 'asr' : 'manual',
-                vssId: data.vssId ?? '',
-              }),
-              kind: data.kind === 'asr' ? 'asr' : 'manual',
-              vssId: data.vssId ?? '',
-            };
+            ) ?? null;
 
-      if (this.activeTrack && matched.id !== this.activeTrack.id) {
-        // Ignore non-selected English track if user explicitly chose another one
+      // Only accept timedtext matching our active selected track (so incidental preloaded translated tracks are ignored!)
+      if (!this.activeTrack || !matched || matched.id !== this.activeTrack.id) {
         return;
       }
 
@@ -171,7 +265,8 @@ export class CaptionSourceManager {
 
   public resetForVideo(videoId: string | null): void {
     this.currentVideoId = videoId;
-    this.englishTracks = [];
+    this.availableTracks = [];
+    this.detectedAudioLanguage = null;
     this.activeTrack = null;
     this.savedNativeTrack = null;
     this.hasSavedNativeState = false;
@@ -185,8 +280,12 @@ export class CaptionSourceManager {
     });
   }
 
-  public getEnglishTracks(): CaptionTrackInfo[] {
-    return this.englishTracks;
+  public getAvailableTracks(): CaptionTrackInfo[] {
+    return this.availableTracks;
+  }
+
+  public getDetectedAudioLanguage(): string | null {
+    return this.detectedAudioLanguage;
   }
 
   public getActiveTrack(): CaptionTrackInfo | null {
@@ -195,14 +294,14 @@ export class CaptionSourceManager {
 
   public enableAndLoadTrack(preferredTrackId?: string | null): CaptionTrackInfo | null {
     this.setNativeCaptionsHidden(true);
-    if (this.englishTracks.length === 0) {
+    if (this.availableTracks.length === 0) {
       return null;
     }
 
     const chosen =
       (preferredTrackId
-        ? this.englishTracks.find((t) => t.id === preferredTrackId)
-        : null) ?? this.englishTracks[0];
+        ? this.availableTracks.find((t) => t.id === preferredTrackId)
+        : null) ?? this.availableTracks[0];
 
     this.activeTrack = chosen;
     this.postToMain({

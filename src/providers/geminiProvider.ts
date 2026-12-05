@@ -345,7 +345,11 @@ export class GeminiProvider implements LLMProvider {
     req: SegmentTranslateRequest,
     creds: ProviderCredentials,
   ): Promise<SegmentTranslateResult> {
-    const systemPrompt = composeSegmentationSystemPrompt(creds.customPrompt);
+    const systemPrompt = composeSegmentationSystemPrompt(
+      creds.customPrompt,
+      req.direction ?? 'to-zh',
+      req.sourceLanguageCode ?? 'en',
+    );
 
     const firstAttempt = await callGeminiStructured<{ cues: RawModelSegment[] }>({
       apiKey: creds.apiKey,

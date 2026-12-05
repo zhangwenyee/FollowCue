@@ -3,18 +3,30 @@ export interface ClampResult {
   clamped: boolean;
 }
 
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
 /**
  * Estimates a generous upper bound (in ms) for pronouncing a single word/short token
- * when YouTube ASR tracks stretch event durations across subsequent silent pauses.
+ * across both Latin-alphabet words and CJK characters when YouTube ASR stretches durations.
  */
 export function estimateMaxTokenSpeakMs(text: string): number {
-  const clean = text.replace(/[^a-zA-Z0-9']/g, '');
+  const cjkMatches = text.match(CJK_CHAR_RE);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjkClean = text
+    .replace(CJK_CHAR_RE, '')
+    .replace(/[^\p{L}\p{N}']/gu, '');
+
+  if (cjkCount > 0) {
+    const estimatedCjk = cjkCount * 175 + nonCjkClean.length * 75 + 260;
+    return Math.max(380, Math.min(2400, estimatedCjk));
+  }
+
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
   if (wordCount > 1) {
-    const baseMulti = clean.length * 75 + wordCount * 140 + 200;
+    const baseMulti = nonCjkClean.length * 75 + wordCount * 140 + 200;
     return Math.max(500, Math.min(2400, baseMulti));
   }
-  const charLen = Math.max(1, clean.length);
+  const charLen = Math.max(1, nonCjkClean.length);
   const estimated = charLen * 85 + 260;
   return Math.max(360, Math.min(950, estimated));
 }
@@ -39,7 +51,6 @@ export function clampAsrTokenTail(
     };
   }
 
-  // Only clamp if there is an actual pause before the next word (or this is the final word)
   const gapToNext = nextTokenStartMs !== null ? nextTokenStartMs - startMs : Infinity;
   if (gapToNext > maxSpeakMs + 220) {
     return {

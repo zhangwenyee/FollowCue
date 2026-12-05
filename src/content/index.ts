@@ -1,4 +1,5 @@
 import { parseJson3ToTokens } from '../core/parser/json3Parser';
+import { isExtensionContextValid } from '../platform/runtime';
 import { getSettings, subscribeSettings, updateSettings } from '../platform/storage';
 import {
   DEFAULT_SETTINGS,
@@ -89,10 +90,15 @@ class FollowCuePageController {
         if (this.settings.enabled && opts) {
           const clickAction = opts.actionSection
             ? () => {
-                void chrome.runtime.sendMessage({
-                  type: 'OPEN_OPTIONS_PAGE',
-                  section: opts.actionSection,
-                } satisfies RuntimeRequest);
+                if (!isExtensionContextValid()) return;
+                try {
+                  void chrome.runtime.sendMessage({
+                    type: 'OPEN_OPTIONS_PAGE',
+                    section: opts.actionSection,
+                  } satisfies RuntimeRequest);
+                } catch {
+                  // Ignore invalidated context
+                }
               }
             : undefined;
           this.badge.show(
@@ -134,8 +140,8 @@ class FollowCuePageController {
       onPlayerTransitioning: () => {
         // Player is still swapping video data during SPA navigation
       },
-      onTracksUpdated: (videoId, englishTracks) => {
-        this.handleTracksUpdated(videoId, englishTracks);
+      onTracksUpdated: (videoId, rankedTracks) => {
+        this.handleTracksUpdated(videoId, rankedTracks);
       },
       onTimedTextLoaded: (videoId, track, payload) => {
         this.handleTimedTextLoaded(videoId, track, payload);
@@ -226,6 +232,10 @@ class FollowCuePageController {
 
   private observePlayerDom(): void {
     this.domObserver = new MutationObserver(() => {
+      if (!isExtensionContextValid()) {
+        this.disposeInvalidatedContext();
+        return;
+      }
       const videoId = extractWatchVideoId();
       if (videoId !== this.currentVideoId) {
         this.checkRouteAndMount();
@@ -305,7 +315,7 @@ class FollowCuePageController {
     if (!this.currentVideoId) return;
     if (this.settings.enabled) {
       this.runtimeState = 'loading_track';
-      this.statusMessage = '正在读取英文字幕轨…';
+      this.statusMessage = '正在读取原声字幕轨…';
     }
     this.captionSource.queryTracks();
 
@@ -313,7 +323,7 @@ class FollowCuePageController {
       this.trackRetryTimer = window.setTimeout(() => {
         if (
           this.currentVideoId &&
-          this.captionSource.getEnglishTracks().length === 0 &&
+          this.captionSource.getAvailableTracks().length === 0 &&
           this.tokens.length === 0
         ) {
           this.startTrackDiscoveryWithRetry(attempt + 1);
@@ -324,15 +334,15 @@ class FollowCuePageController {
 
   private handleTracksUpdated(
     videoId: string | null,
-    englishTracks: CaptionTrackInfo[],
+    availableTracks: CaptionTrackInfo[],
   ): void {
     if (!this.currentVideoId || (videoId && videoId !== this.currentVideoId)) {
       return;
     }
 
-    if (englishTracks.length === 0) {
+    if (availableTracks.length === 0) {
       this.runtimeState = 'no_english_track';
-      this.statusMessage = '当前视频无可用英文字幕轨';
+      this.statusMessage = '当前视频无可用字幕轨';
       if (this.settings.enabled) {
         this.captionSource.setNativeCaptionsHidden(false);
         this.badge.show(this.statusMessage, 'warning', 4500);
@@ -349,8 +359,8 @@ class FollowCuePageController {
     if (this.tokens.length === 0 && !this.captionSource.getActiveTrack()) {
       const preferred = this.preferredTrackByVideo.get(this.currentVideoId) ?? null;
       this.runtimeState = 'loading_track';
-      this.statusMessage = '正在加载英文字幕…';
-      this.badge.show('正在加载英文字幕…', 'info');
+      this.statusMessage = '正在加载原声字幕…';
+      this.badge.show('正在加载原声字幕…', 'info');
       this.captionSource.enableAndLoadTrack(preferred);
     }
   }
@@ -438,7 +448,7 @@ class FollowCuePageController {
 
     if (this.tokens.length > 0) {
       const activeTrack =
-        this.captionSource.getActiveTrack() ?? this.captionSource.getEnglishTracks()[0];
+        this.captionSource.getActiveTrack() ?? this.captionSource.getAvailableTracks()[0];
       this.captionSource.setNativeCaptionsHidden(true);
       if (activeTrack) {
         this.startCoordinatorForCurrentTokens(activeTrack, false);
@@ -447,11 +457,11 @@ class FollowCuePageController {
       return;
     }
 
-    const tracks = this.captionSource.getEnglishTracks();
+    const tracks = this.captionSource.getAvailableTracks();
     if (tracks.length > 0) {
       const preferred = this.preferredTrackByVideo.get(this.currentVideoId) ?? null;
       this.runtimeState = 'loading_track';
-      this.badge.show('正在加载英文字幕…', 'info');
+      this.badge.show('正在加载原声字幕…', 'info');
       this.captionSource.enableAndLoadTrack(preferred);
     } else {
       this.startTrackDiscoveryWithRetry();
@@ -468,16 +478,33 @@ class FollowCuePageController {
     this.syncController.clearCues();
     this.runtimeState = 'loading_track';
     this.statusMessage = '正在切换字幕轨…';
-    this.badge.show('正在切换英文字幕轨…', 'info');
+    this.badge.show('正在切换字幕轨…', 'info');
     this.captionSource.enableAndLoadTrack(trackId);
   }
 
+  private disposeInvalidatedContext(): void {
+    this.domObserver?.disconnect();
+    this.domObserver = null;
+    if (this.trackRetryTimer !== null) {
+      window.clearTimeout(this.trackRetryTimer);
+      this.trackRetryTimer = null;
+    }
+    this.syncController.destroy();
+    this.quickPanel.destroy();
+  }
+
   private async retranslateCurrentVideo(): Promise<void> {
-    if (!this.currentVideoId || this.tokens.length === 0) return;
-    await chrome.runtime.sendMessage({
-      type: 'CLEAR_CACHE',
-      videoId: this.currentVideoId,
-    } satisfies RuntimeRequest);
+    if (!this.currentVideoId || this.tokens.length === 0 || !isExtensionContextValid()) {
+      return;
+    }
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'CLEAR_CACHE',
+        videoId: this.currentVideoId,
+      } satisfies RuntimeRequest);
+    } catch {
+      return;
+    }
 
     const activeTrack = this.captionSource.getActiveTrack();
     if (activeTrack) {
@@ -493,7 +520,9 @@ class FollowCuePageController {
       enabled: this.settings.enabled,
       state: this.runtimeState,
       message: this.statusMessage,
-      availableTracks: this.captionSource.getEnglishTracks(),
+      detectedAudioLanguage: this.captionSource.getDetectedAudioLanguage(),
+      direction: this.coordinator.getDirection(),
+      availableTracks: this.captionSource.getAvailableTracks(),
       activeTrackId: activeTrack?.id ?? null,
       activeTrackKind: activeTrack?.kind ?? null,
       tokenCount: this.tokens.length,
@@ -527,15 +556,16 @@ class FollowCuePageController {
   }
 
   private setupRuntimeMessageListener(): void {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
+    if (!isExtensionContextValid() || !chrome.runtime?.onMessage) return;
 
-    chrome.runtime.onMessage.addListener(
-      (
-        msg: RuntimeRequest,
-        _sender,
-        sendResponse: (resp: RuntimeResponse) => void,
-      ) => {
-        if (!msg || typeof msg !== 'object') return false;
+    try {
+      chrome.runtime.onMessage.addListener(
+        (
+          msg: RuntimeRequest,
+          _sender,
+          sendResponse: (resp: RuntimeResponse) => void,
+        ) => {
+          if (!isExtensionContextValid() || !msg || typeof msg !== 'object') return false;
 
         switch (msg.type) {
           case 'GET_TAB_STATUS':
@@ -557,7 +587,10 @@ class FollowCuePageController {
             return false;
         }
       },
-    );
+      );
+    } catch {
+      // Ignore invalidated context
+    }
   }
 }
 

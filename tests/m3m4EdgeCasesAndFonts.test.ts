@@ -3,6 +3,7 @@ import { TranslationCoordinator } from '../src/content/translationCoordinator';
 import { parseJson3ToTokens } from '../src/core/parser/json3Parser';
 import { findActiveCue } from '../src/core/timeline/cueLookup';
 import { buildLanguageFontStack } from '../src/platform/fontAccess';
+import { isExtensionContextValid } from '../src/platform/runtime';
 import { resetSettingsToDefault, updateSettings } from '../src/platform/storage';
 import { DEFAULT_SETTINGS, SMILEY_SANS_FAMILY } from '../src/shared/defaults';
 import type { RuntimeRequest, RuntimeResponse } from '../src/shared/messages';
@@ -94,6 +95,20 @@ describe('Default Preset & Non-Destructive Style Reset', () => {
     // API key & chosen model must remain intact
     expect(afterReset.provider.gemini.apiKey).toBe('AIzaSavedUserKey');
     expect(afterReset.provider.gemini.model).toBe('gemini-3.5-flash-lite');
+
+    // Simulate invalidated extension context (chrome.runtime.id === undefined) -> must not throw!
+    vi.stubGlobal('chrome', {
+      runtime: { id: undefined },
+      storage: {
+        local: {
+          get: () => {
+            throw new Error('Extension context invalidated.');
+          },
+        },
+      },
+    });
+    expect(isExtensionContextValid()).toBe(false);
+    await expect(updateSettings({ enabled: false })).resolves.toBeDefined();
   });
 });
 

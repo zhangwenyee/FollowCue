@@ -101,13 +101,13 @@ export class SubtitleOverlay {
     bottomZone.className = 'fc-zone fc-zone-bottom';
     bottomZone.hidden = true;
 
+    // Consistent visual order across all videos: Foreign/English above, Chinese below
     const bottomEn = document.createElement('div');
     bottomEn.className = 'fc-line fc-line-en';
     const bottomZh = document.createElement('div');
     bottomZh.className = 'fc-line fc-line-zh';
     bottomZone.append(bottomEn, bottomZh);
 
-    // Hover listeners on bottom subtitle zone (does not stop click propagation so clicking still pauses/plays YouTube)
     bottomZone.addEventListener('mouseenter', () => {
       this.setHovered(true);
     });
@@ -218,7 +218,6 @@ export class SubtitleOverlay {
     const isHoverMode = zhVisibility === 'hover';
 
     const bgRgba = hexToRgba(background.color, background.opacity);
-    // In 'always' mode, wrap the whole zone in a unified pill; in 'hover' mode, style per-line so unhovered state never leaves an empty lower box while keeping 0px layout shift!
     const zoneBgCss =
       background.enabled && !isHoverMode
         ? `background: ${bgRgba}; padding: 6px 14px; border-radius: 8px; backdrop-filter: blur(2px);`
@@ -297,21 +296,21 @@ export class SubtitleOverlay {
         color: ${zhStyle.color};
         ${buildTextEdgeCss(zhStyle.edgeStyle)}
       }
-      /* Learning Mode 2: Pure hidden until bottom subtitle zone is hovered */
-      .fc-root[data-zh-mode="hover"][data-hovered="false"] .fc-zone-bottom .fc-line-zh {
+      /* Learning Mode 2: Hide translation line until bottom subtitle zone is hovered */
+      .fc-root[data-zh-mode="hover"][data-hovered="false"] .fc-zone-bottom .fc-line[data-is-translation="true"] {
         opacity: 0 !important;
         visibility: hidden !important;
         pointer-events: none !important;
       }
-      .fc-root[data-zh-mode="hover"][data-hovered="true"] .fc-zone-bottom .fc-line-zh {
+      .fc-root[data-zh-mode="hover"][data-hovered="true"] .fc-zone-bottom .fc-line[data-is-translation="true"] {
         opacity: 1 !important;
         visibility: visible !important;
       }
-      .fc-root[data-zh-mode="hover"][data-hovered="false"] .fc-zone-top {
+      .fc-root[data-zh-mode="hover"][data-hovered="false"] .fc-zone-top[data-is-translation="true"] {
         opacity: 0 !important;
         visibility: hidden !important;
       }
-      .fc-root[data-zh-mode="hover"][data-hovered="true"] .fc-zone-top {
+      .fc-root[data-zh-mode="hover"][data-hovered="true"] .fc-zone-top[data-is-translation="true"] {
         opacity: 1 !important;
         visibility: visible !important;
       }
@@ -363,24 +362,37 @@ export class SubtitleOverlay {
       return;
     }
 
-    const enText = cue.en.trim();
-    const zhText =
+    const isZhOriginal = cue.direction === 'zh-to-en';
+    const rawPrimary = cue.en.trim();
+    const rawSecondary =
       cue.zhStatus === 'ready' && cue.zh
         ? cue.zh.trim()
         : this.settings.layoutPreviewPlaceholderZh
-          ? `【双语布局预览】${enText.slice(0, 36)}${enText.length > 36 ? '…' : ''}`
+          ? isZhOriginal
+            ? `[Layout Preview] ${rawPrimary.slice(0, 30)}…`
+            : `【双语布局预览】${rawPrimary.slice(0, 30)}…`
           : '';
 
-    const key = `${this.settings.layout}|${this.settings.zhVisibility}|${cue.id}|${enText}|${zhText}`;
+    // Always place Foreign/English text in `foreignLineText` (top of bottom-stack / bottom of split-learning)
+    // and Chinese text in `chineseLineText` (bottom of bottom-stack / top of split-learning)!
+    const foreignLineText = isZhOriginal ? rawSecondary : rawPrimary;
+    const chineseLineText = isZhOriginal ? rawPrimary : rawSecondary;
+
+    const key = `${this.settings.layout}|${this.settings.zhVisibility}|${cue.direction ?? 'to-zh'}|${cue.id}|${foreignLineText}|${chineseLineText}`;
     if (key === this.lastRenderedKey) {
       return;
     }
     this.lastRenderedKey = key;
 
+    // Mark whichever line is the translated output so Learning Mode 2 (hover-to-reveal) hides the translation
+    this.bottomEnEl.dataset.isTranslation = String(isZhOriginal);
+    this.bottomZhEl.dataset.isTranslation = String(!isZhOriginal);
+    this.topZoneEl.dataset.isTranslation = String(!isZhOriginal);
+
     if (this.settings.layout === 'split-learning') {
-      // Chinese at top center, English at bottom center
-      if (zhText) {
-        this.topZhEl.textContent = zhText;
+      // Chinese centered at top; Foreign/English centered at bottom
+      if (chineseLineText) {
+        this.topZhEl.textContent = chineseLineText;
         this.topZhEl.hidden = false;
         this.topZoneEl.hidden = false;
       } else {
@@ -388,8 +400,8 @@ export class SubtitleOverlay {
         this.topZoneEl.hidden = true;
       }
 
-      if (enText) {
-        this.bottomEnEl.textContent = enText;
+      if (foreignLineText) {
+        this.bottomEnEl.textContent = foreignLineText;
         this.bottomEnEl.hidden = false;
         this.bottomZhEl.textContent = '';
         this.bottomZhEl.hidden = true;
@@ -398,20 +410,20 @@ export class SubtitleOverlay {
         this.bottomZoneEl.hidden = true;
       }
     } else {
-      // Default bottom-stack: English on top, Chinese below, grouped at bottom center
+      // Default bottom-stack: Foreign/English ALWAYS on top, Chinese ALWAYS below
       this.topZhEl.textContent = '';
       this.topZoneEl.hidden = true;
 
-      if (!enText && !zhText) {
+      if (!foreignLineText && !chineseLineText) {
         this.bottomZoneEl.hidden = true;
         return;
       }
 
-      this.bottomEnEl.textContent = enText;
-      this.bottomEnEl.hidden = !enText;
+      this.bottomEnEl.textContent = foreignLineText;
+      this.bottomEnEl.hidden = !foreignLineText;
 
-      this.bottomZhEl.textContent = zhText;
-      this.bottomZhEl.hidden = !zhText;
+      this.bottomZhEl.textContent = chineseLineText;
+      this.bottomZhEl.hidden = !chineseLineText;
 
       this.bottomZoneEl.hidden = false;
     }
@@ -439,7 +451,7 @@ export class SubtitleOverlay {
     const diffNote =
       tailDiff > 0 ? ` (较原轨 rawEnd 提前 ${tailDiff}ms 清屏)` : '';
     this.diagEl.textContent =
-      `${timeLabel}\n` +
+      `${timeLabel} | 方向: ${cue.direction ?? 'to-zh'}\n` +
       `字幕 #${cue.index + 1} [tokens ${cue.startId}..${cue.endId}] | ${cue.startMs}ms → ${cue.endMs}ms${diffNote}\n` +
       `精度: start=${cue.precisionStart}, end=${cue.precisionEnd}, src=${cue.source}`;
   }

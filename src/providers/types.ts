@@ -1,6 +1,6 @@
 import type { RawModelSegment } from '../core/timeline/cueValidator';
 import type { ProviderErrorCode } from '../shared/messages';
-import type { ActiveProviderId } from '../shared/types';
+import type { ActiveProviderId, TranslationDirection } from '../shared/types';
 
 export class LLMProviderException extends Error {
   public readonly code: ProviderErrorCode;
@@ -30,6 +30,8 @@ export interface ProviderCredentials {
 export interface SegmentTranslateRequest {
   batchStartId: number;
   batchEndId: number;
+  sourceLanguageCode?: string;
+  direction?: TranslationDirection;
   contextBefore: string;
   contextAfter: string;
   targetTokens: Array<{ id: number; text: string }>;

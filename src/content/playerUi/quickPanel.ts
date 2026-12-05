@@ -4,6 +4,7 @@ import {
   PRESET_MAC_FONTS,
   subscribeLocalFonts,
 } from '../../platform/fontAccess';
+import { isExtensionContextValid } from '../../platform/runtime';
 import { updateSettings } from '../../platform/storage';
 import type { RuntimeRequest } from '../../shared/messages';
 import type {
@@ -186,11 +187,14 @@ export class PlayerQuickPanel {
 
   private openFullOptions(section: 'style' | 'model' | 'cache' = 'style'): void {
     this.close();
-    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    if (!isExtensionContextValid()) return;
+    try {
       void chrome.runtime.sendMessage({
         type: 'OPEN_OPTIONS_PAGE',
         section,
       } satisfies RuntimeRequest);
+    } catch {
+      // Ignore invalidated context
     }
   }
 

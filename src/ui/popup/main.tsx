@@ -166,7 +166,7 @@ function PopupApp() {
         >
           <div class="row">
             <span style={{ fontSize: '12px', color: '#fde68a' }}>
-              尚未填写 {providerLabel} Key（目前仅显示英文）
+              尚未填写 {providerLabel} Key（目前仅显示原声字幕）
             </span>
             <button
               type="button"
@@ -199,7 +199,7 @@ function PopupApp() {
 
         {tabStatus && tabStatus.availableTracks.length > 0 && (
           <div class="row">
-            <span>英文原轨</span>
+            <span>原声字幕轨</span>
             <select
               class="select-input"
               value={tabStatus.activeTrackId ?? tabStatus.availableTracks[0].id}

@@ -1,3 +1,4 @@
+import { joinTokensNaturally } from '../timeline/cueValidator';
 import type { AtomicToken } from '../../shared/types';
 
 export interface TokenBatch {
@@ -32,12 +33,7 @@ const DEFAULT_OPTIONS: Required<BatchingOptions> = {
 
 function formatContextSlice(tokens: AtomicToken[], start: number, endExclusive: number): string {
   if (start >= endExclusive) return '';
-  return tokens
-    .slice(start, endExclusive)
-    .map((t) => t.text)
-    .join(' ')
-    .replace(/\s+([,.?!;:]+)/g, '$1')
-    .trim();
+  return joinTokensNaturally(tokens.slice(start, endExclusive));
 }
 
 function scoreBoundaryCandidate(tokens: AtomicToken[], idx: number): number {
@@ -48,9 +44,9 @@ function scoreBoundaryCandidate(tokens: AtomicToken[], idx: number): number {
   let score = 0;
   const gapMs = next.startMs - curr.effectiveEndMs;
 
-  if (/[.?!]["'”’)\]]*$/.test(curr.text)) {
+  if (/[.?!。？！]["'”’）)\]]*$/.test(curr.text)) {
     score += 60;
-  } else if (/[,;:—]["'”’)\]]*$/.test(curr.text)) {
+  } else if (/[,;:—，；：、]["'”’）)\]]*$/.test(curr.text)) {
     score += 20;
   }
 

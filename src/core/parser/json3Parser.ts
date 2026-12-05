@@ -55,6 +55,16 @@ export function splitManualSegmentBySentence(text: string): string[] {
   const normalized = normalizeCaptionText(text);
   if (!normalized) return [];
 
+  // First split at full-width CJK strong sentence terminators (。？！) even when unspaced
+  const cjkBlocks = normalized
+    .split(/(?<=[。？！]["'”’）\]]*)\s*(?=[^\s。？！"'”’）\]])/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (cjkBlocks.length > 1) {
+    return cjkBlocks.flatMap((block) => splitManualSegmentBySentence(block));
+  }
+
   const parts: string[] = [];
   let buffer = '';
   const words = normalized.split(' ');
@@ -74,7 +84,7 @@ export function splitManualSegmentBySentence(text: string): string[] {
     }
 
     const nextWord = words[i + 1];
-    if (/^["'“‘(\[]?[A-Z0-9]/.test(nextWord)) {
+    if (/^["'“‘(\[]?[\p{Lu}\p{Lo}\p{N}]/u.test(nextWord)) {
       parts.push(buffer);
       buffer = '';
     }
@@ -226,7 +236,9 @@ function parseManualJson3(payload: Json3Payload, filterAmbient: boolean): Atomic
       continue;
     }
 
-    const weights = sentences.map((s) => Math.max(1, s.replace(/[^a-zA-Z0-9]/g, '').length));
+    const weights = sentences.map((s) =>
+      Math.max(1, s.replace(/[^\p{L}\p{N}]/gu, '').length),
+    );
     const totalWeight = weights.reduce((acc, w) => acc + w, 0);
     const totalDuration = boundedEndMs - block.startMs;
 

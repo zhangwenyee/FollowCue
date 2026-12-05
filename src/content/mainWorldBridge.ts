@@ -7,10 +7,45 @@ import type { CaptionTrackInfo, Json3Payload } from '../shared/types';
 
 interface YouTubeMoviePlayer extends HTMLElement {
   getPlayerResponse?: () => Record<string, unknown> | null;
-  getVideoData?: () => { video_id?: string } | null;
+  getVideoData?: () => { video_id?: string; title?: string } | null;
+  getAudioTrack?: () => unknown;
   loadModule?: (moduleName: string) => void;
+  toggleSubtitlesOn?: () => void;
+  toggleSubtitles?: () => void;
   getOption?: (moduleName: string, optionName: string) => unknown;
   setOption?: (moduleName: string, optionName: string, value: unknown) => void;
+}
+
+interface PlayerResponseData {
+  videoDetails?: {
+    videoId?: string;
+    title?: string;
+  };
+  microformat?: {
+    playerMicroformatRenderer?: {
+      defaultAudioLanguage?: string;
+    };
+  };
+  streamingData?: {
+    adaptiveFormats?: Array<{
+      audioTrack?: {
+        id?: string;
+        displayName?: string;
+        audioIsDefault?: boolean;
+        isAutoDubbed?: boolean;
+      };
+    }>;
+  };
+  captions?: {
+    playerCaptionsTracklistRenderer?: {
+      captionTracks?: Array<Record<string, unknown>>;
+      audioTracks?: Array<{
+        audioTrackId?: string;
+        defaultCaptionTrackIndex?: number;
+      }>;
+      defaultAudioTrackIndex?: number;
+    };
+  };
 }
 
 interface CapturedEntry {
@@ -70,76 +105,210 @@ function extractTrackName(rawName: unknown, fallbackLang: string, isAsr: boolean
   return isAsr ? `${fallbackLang} (auto-generated)` : fallbackLang;
 }
 
-function readPlayerCaptionTracks(
-  expectedVideoId: string | null,
-): { transitioning: boolean; tracks: CaptionTrackInfo[] } {
+const PLACEHOLDER_LANG_CODES = new Set(['und', 'zxx', 'mul', 'mis', 'root']);
+
+function parseLangFromAudioTrackId(audioTrackId: unknown): string | null {
+  if (typeof audioTrackId !== 'string' || !audioTrackId.trim()) return null;
+  // Format examples: "zh-Hant.4", "en-US.4", "ja.4", "en-US.10;..."
+  const [langPart] = audioTrackId.trim().split(/[.;]/);
+  if (!langPart) return null;
+  const lower = langPart.toLowerCase();
+  if (PLACEHOLDER_LANG_CODES.has(lower)) return null;
+  if (/^[a-z]{2,3}(-[a-zA-Z0-9]+)*$/.test(langPart)) {
+    return langPart;
+  }
+  return null;
+}
+
+export function detectSpokenAudioLanguageFromData(
+  liveAudioTrack: unknown,
+  resp: PlayerResponseData | null,
+  tracks: CaptionTrackInfo[],
+  fallbackTitle = '',
+): string | null {
+  // 1. Authoritative original spoken language from streamingData.adaptiveFormats ('!isAutoDubbed' & '.4')
+  const adaptiveFormats = resp?.streamingData?.adaptiveFormats;
+  let originalAudioLang: string | null = null;
+  if (Array.isArray(adaptiveFormats)) {
+    for (const fmt of adaptiveFormats) {
+      const at = fmt.audioTrack;
+      if (!at?.id || at.isAutoDubbed === true) continue;
+      const parsed = parseLangFromAudioTrackId(at.id);
+      if (parsed && (at.id.includes('.4') || at.audioIsDefault)) {
+        originalAudioLang = parsed;
+        break;
+      }
+    }
+  }
+
+  const renderer = resp?.captions?.playerCaptionsTracklistRenderer;
+  const audioTracks = renderer?.audioTracks;
+
+  // 2. Original '.4' audioTrackId from captions.audioTracks
+  if (!originalAudioLang && Array.isArray(audioTracks) && audioTracks.length > 0) {
+    const origAudio = audioTracks.find(
+      (a) => typeof a.audioTrackId === 'string' && a.audioTrackId.includes('.4'),
+    );
+    if (origAudio) {
+      originalAudioLang = parseLangFromAudioTrackId(origAudio.audioTrackId);
+    }
+    if (!originalAudioLang) {
+      const defIdx =
+        typeof renderer?.defaultAudioTrackIndex === 'number'
+          ? renderer.defaultAudioTrackIndex
+          : -1;
+      if (defIdx >= 0 && defIdx < audioTracks.length) {
+        originalAudioLang = parseLangFromAudioTrackId(audioTracks[defIdx].audioTrackId);
+      }
+    }
+  }
+
+  // 3. Check if user explicitly switched live audio track to a different dubbed language
+  if (liveAudioTrack && typeof liveAudioTrack === 'object') {
+    const trackObj = liveAudioTrack as {
+      id?: unknown;
+      audioTrackId?: unknown;
+      getLanguageInfo?: () => { id?: unknown; name?: unknown } | null;
+    };
+    let liveLangInfoId: unknown = trackObj.id ?? trackObj.audioTrackId;
+    try {
+      const info = trackObj.getLanguageInfo?.();
+      if (info?.id) liveLangInfoId = info.id;
+    } catch {
+      // Ignore
+    }
+    const fromLive = parseLangFromAudioTrackId(liveLangInfoId);
+    // Only override originalAudioLang if fromLive actually matches a valid caption track language
+    if (
+      fromLive &&
+      tracks.some(
+        (t) =>
+          t.languageCode.toLowerCase().split('-')[0] ===
+          fromLive.toLowerCase().split('-')[0],
+      )
+    ) {
+      return fromLive;
+    }
+  }
+
+  if (originalAudioLang) {
+    return originalAudioLang;
+  }
+
+  // 4. YouTube ASR auto-generated track only exists for the video's true spoken language
+  const asrTrack = tracks.find((t) => t.kind === 'asr');
+  if (asrTrack) {
+    return asrTrack.languageCode;
+  }
+
+  // 5. Microformat defaultAudioLanguage set by creator
+  const microLang = resp?.microformat?.playerMicroformatRenderer?.defaultAudioLanguage;
+  if (
+    typeof microLang === 'string' &&
+    microLang.trim() &&
+    !PLACEHOLDER_LANG_CODES.has(microLang.trim().toLowerCase())
+  ) {
+    return microLang.trim();
+  }
+
+  // 6. defaultCaptionTrackIndex on default audio track
+  if (Array.isArray(audioTracks) && audioTracks.length > 0) {
+    const defAudioIdx =
+      typeof renderer?.defaultAudioTrackIndex === 'number'
+        ? renderer.defaultAudioTrackIndex
+        : 0;
+    const defCapIdx = audioTracks[defAudioIdx]?.defaultCaptionTrackIndex;
+    if (typeof defCapIdx === 'number' && defCapIdx >= 0 && defCapIdx < tracks.length) {
+      return tracks[defCapIdx].languageCode;
+    }
+  }
+
+  // 7. Title script heuristic (on zh-CN YouTube, captionTracks[0] is often 'en-US' even on Chinese videos!)
+  const title = resp?.videoDetails?.title ?? fallbackTitle;
+  if (title) {
+    const hasKana = /[\u3040-\u30ff]/.test(title);
+    const hasHangul = /[\uac00-\ud7af]/.test(title);
+    const hasHanzi = /[\u4e00-\u9fff]/.test(title);
+
+    if (hasKana && tracks.some((t) => t.languageCode.toLowerCase().startsWith('ja'))) {
+      return 'ja';
+    }
+    if (hasHangul && tracks.some((t) => t.languageCode.toLowerCase().startsWith('ko'))) {
+      return 'ko';
+    }
+    if (
+      hasHanzi &&
+      !hasKana &&
+      tracks.some((t) => /^(zh|yue)/i.test(t.languageCode))
+    ) {
+      return 'zh';
+    }
+  }
+
+  return tracks[0]?.languageCode ?? null;
+}
+
+function readPlayerCaptionTracks(expectedVideoId: string | null): {
+  transitioning: boolean;
+  detectedAudioLanguage: string | null;
+  tracks: CaptionTrackInfo[];
+} {
   const player = getMoviePlayer();
   let rawCaptionTracks: Array<Record<string, unknown>> | null = null;
+  let matchedResp: PlayerResponseData | null = null;
 
-  const playerResp = player?.getPlayerResponse?.() as
-    | {
-        videoDetails?: { videoId?: string };
-        captions?: {
-          playerCaptionsTracklistRenderer?: {
-            captionTracks?: Array<Record<string, unknown>>;
-          };
-        };
-      }
-    | undefined
-    | null;
-
+  const playerResp = player?.getPlayerResponse?.() as PlayerResponseData | undefined | null;
   const liveVideoId =
     playerResp?.videoDetails?.videoId ?? player?.getVideoData?.()?.video_id ?? null;
 
-  // Guard against SPA transition race where URL updated to new videoId but player still holds previous video
   if (expectedVideoId && liveVideoId && liveVideoId !== expectedVideoId) {
-    return { transitioning: true, tracks: [] };
+    return { transitioning: true, detectedAudioLanguage: null, tracks: [] };
   }
 
-  // Guard against ad playback temporarily replacing player state
   if (
     player?.classList.contains('ad-showing') ||
     player?.classList.contains('ad-interrupting')
   ) {
-    // Still allow initial response if it matches expectedVideoId
-    const initialResp = (window as unknown as { ytInitialPlayerResponse?: typeof playerResp })
+    const initialResp = (window as unknown as { ytInitialPlayerResponse?: PlayerResponseData })
       .ytInitialPlayerResponse;
     if (initialResp && initialResp.videoDetails?.videoId === expectedVideoId) {
+      matchedResp = initialResp;
       rawCaptionTracks =
         initialResp.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? null;
     } else if (!liveVideoId || liveVideoId !== expectedVideoId) {
-      return { transitioning: true, tracks: [] };
+      return { transitioning: true, detectedAudioLanguage: null, tracks: [] };
     }
   }
 
-  // 1. Prefer live player getPlayerResponse() matching current videoId
   if (
     !rawCaptionTracks &&
     playerResp &&
     (!expectedVideoId || playerResp.videoDetails?.videoId === expectedVideoId)
   ) {
+    matchedResp = playerResp;
     rawCaptionTracks =
       playerResp.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? null;
   }
 
-  // 2. Fallback to window.ytInitialPlayerResponse if videoId matches
   if (!rawCaptionTracks) {
-    const initialResp = (window as unknown as { ytInitialPlayerResponse?: typeof playerResp })
+    const initialResp = (window as unknown as { ytInitialPlayerResponse?: PlayerResponseData })
       .ytInitialPlayerResponse;
     if (
       initialResp &&
       (!expectedVideoId || initialResp.videoDetails?.videoId === expectedVideoId)
     ) {
+      matchedResp = initialResp;
       rawCaptionTracks =
         initialResp.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? null;
     }
   }
 
-  // 3. Fallback to movie_player captions module tracklist only when videoId matches
+  // Require matchedResp when expectedVideoId is known so SPA transitions never guess without audioTracks metadata
   if (
     !rawCaptionTracks &&
+    matchedResp &&
     player?.getOption &&
-    (!expectedVideoId || !liveVideoId || liveVideoId === expectedVideoId)
+    (!expectedVideoId || liveVideoId === expectedVideoId)
   ) {
     player.loadModule?.('captions');
     const moduleList = player.getOption('captions', 'tracklist');
@@ -149,10 +318,10 @@ function readPlayerCaptionTracks(
   }
 
   if (!rawCaptionTracks || rawCaptionTracks.length === 0) {
-    if (expectedVideoId && !liveVideoId) {
-      return { transitioning: true, tracks: [] };
+    if (expectedVideoId && !matchedResp) {
+      return { transitioning: true, detectedAudioLanguage: null, tracks: [] };
     }
-    return { transitioning: false, tracks: [] };
+    return { transitioning: false, detectedAudioLanguage: null, tracks: [] };
   }
 
   const tracks: CaptionTrackInfo[] = [];
@@ -170,6 +339,7 @@ function readPlayerCaptionTracks(
       id,
       languageCode,
       name,
+      rawName: name,
       kind,
       vssId: vssId || (isAsr ? `a.${languageCode}` : `.${languageCode}`),
       isTranslatable: Boolean(raw.isTranslatable),
@@ -177,7 +347,23 @@ function readPlayerCaptionTracks(
     });
   }
 
-  return { transitioning: false, tracks };
+  let liveAudio: unknown = null;
+  try {
+    liveAudio = player?.getAudioTrack?.() ?? null;
+  } catch {
+    liveAudio = null;
+  }
+  const fallbackTitle =
+    player?.getVideoData?.()?.title || document.title.replace(/\s*-\s*YouTube$/i, '');
+
+  const detectedAudioLanguage = detectSpokenAudioLanguageFromData(
+    liveAudio,
+    matchedResp ?? playerResp ?? null,
+    tracks,
+    fallbackTitle,
+  );
+
+  return { transitioning: false, detectedAudioLanguage, tracks };
 }
 
 function readCurrentNativeTrack(): Record<string, unknown> | null {
@@ -205,7 +391,7 @@ function handleTimedTextJsonText(rawUrl: string, responseText: string): void {
     }
 
     const urlObj = new URL(rawUrl, window.location.origin);
-    // Ignore auto-translated timedtext responses (tlang=...) so we always keep pure original English
+    // Ignore YouTube machine-translated timedtext responses (tlang=...)
     if (urlObj.searchParams.get('tlang')) {
       return;
     }
@@ -232,7 +418,6 @@ function handleTimedTextJsonText(rawUrl: string, responseText: string): void {
     capturedCache.set(makeCacheKey(videoId, languageCode, kind, vssId), entry);
     capturedCache.set(`${videoId ?? 'unknown'}|${languageCode}:${kind}`, entry);
 
-    // Keep cache bounded
     if (capturedCache.size > 24) {
       const oldestKey = capturedCache.keys().next().value;
       if (oldestKey) capturedCache.delete(oldestKey);
@@ -251,7 +436,7 @@ function handleTimedTextJsonText(rawUrl: string, responseText: string): void {
       payload: parsed,
     });
   } catch {
-    // Non-JSON response; ignored here
+    // Non-JSON response; ignored
   }
 }
 
@@ -358,7 +543,6 @@ function findCachedEntry(videoId: string | null, track: CaptionTrackInfo): Captu
 
 function activateTrackInPlayer(track: CaptionTrackInfo): void {
   const videoId = getCurrentUrlVideoId();
-  // Snapshot latest user native caption state right before FollowCue hijacks the player
   if (hijackedVideoId !== videoId) {
     savedUserNativeTrack = readCurrentNativeTrack();
     hijackedVideoId = videoId;
@@ -382,24 +566,50 @@ function activateTrackInPlayer(track: CaptionTrackInfo): void {
   }
 
   const player = getMoviePlayer();
-  if (player?.setOption) {
+  const applyTrackOnPlayer = () => {
+    if (!player?.setOption) return;
     player.loadModule?.('captions');
-    // Reset first so switching between manual 'en' and ASR 'en' always triggers a fresh fetch
-    player.setOption('captions', 'track', {});
-    const targetTrackOption: Record<string, string> = {
+    player.toggleSubtitlesOn?.();
+
+    const liveTracklist = player.getOption?.('captions', 'tracklist');
+    let exactNativeObj: Record<string, unknown> | null = null;
+    if (Array.isArray(liveTracklist)) {
+      exactNativeObj =
+        (liveTracklist as Array<Record<string, unknown>>).find((item) => {
+          const itemVss = String(item.vss_id ?? item.vssId ?? '');
+          if (itemVss && track.vssId && itemVss === track.vssId) {
+            return true;
+          }
+          const itemLang = String(item.languageCode ?? '');
+          const itemIsAsr = item.kind === 'asr' || itemVss.startsWith('a.');
+          return itemLang === track.languageCode && itemIsAsr === (track.kind === 'asr');
+        }) ?? null;
+    }
+
+    const fallbackTrackOption: Record<string, string> = {
       languageCode: track.languageCode,
       vss_id: track.vssId,
     };
     if (track.kind === 'asr') {
-      targetTrackOption.kind = 'asr';
+      fallbackTrackOption.kind = 'asr';
     }
-    if (track.name) {
-      targetTrackOption.name = track.name;
+    const nativeName = track.rawName ?? track.name;
+    if (nativeName) {
+      fallbackTrackOption.name = nativeName;
     }
-    player.setOption('captions', 'track', targetTrackOption);
-  }
 
-  // Fallback: if player XHR did not populate cache within 1200ms, try direct baseUrl fetch from MAIN world
+    player.setOption('captions', 'track', {});
+    player.setOption('captions', 'track', exactNativeObj ?? fallbackTrackOption);
+  };
+
+  applyTrackOnPlayer();
+  // Retry once after 180ms in case loadModule('captions') initialized asynchronously
+  window.setTimeout(() => {
+    if (!findCachedEntry(videoId, track)) {
+      applyTrackOnPlayer();
+    }
+  }, 180);
+
   window.setTimeout(async () => {
     const afterWait = findCachedEntry(videoId, track);
     if (afterWait) return;
@@ -415,7 +625,7 @@ function activateTrackInPlayer(track: CaptionTrackInfo): void {
         direction: 'MAIN_TO_CONTENT',
         type: 'TIMEDTEXT_ERROR',
         videoId,
-        reason: '未能在预期时间内从播放器捕获英文字幕数据（timedtext 为空或受限）。',
+        reason: '未能在预期时间内从播放器捕获原声字幕数据（timedtext 为空或受限）。',
       });
     }
   }, 1600);
@@ -440,7 +650,8 @@ function emitTracklistSnapshot(): void {
     savedUserNativeTrack = null;
   }
 
-  const { transitioning, tracks } = readPlayerCaptionTracks(videoId);
+  const { transitioning, detectedAudioLanguage, tracks } =
+    readPlayerCaptionTracks(videoId);
   if (transitioning) {
     postToContent({
       source: BRIDGE_NAMESPACE,
@@ -458,6 +669,7 @@ function emitTracklistSnapshot(): void {
     direction: 'MAIN_TO_CONTENT',
     type: 'TRACKLIST_SNAPSHOT',
     videoId,
+    detectedAudioLanguage,
     tracks,
     currentNativeTrack,
   });
@@ -486,6 +698,9 @@ function setupCommandListener(): void {
 }
 
 (function bootstrapMainBridge() {
+  if (typeof window === 'undefined') {
+    return;
+  }
   const guardKey = '__FOLLOWCUE_MAIN_BRIDGE_INSTALLED__';
   if ((window as unknown as Record<string, boolean>)[guardKey]) {
     return;

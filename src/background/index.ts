@@ -60,6 +60,7 @@ async function handleTranslateBatch(payload: TranslateBatchPayload): Promise<Run
   const keyParams = {
     videoId: payload.videoId,
     trackId: payload.trackId,
+    direction: payload.direction,
     tokensFingerprint: payload.tokensFingerprint,
     providerId: activeCreds.providerId,
     model: activeCreds.model,
@@ -93,6 +94,8 @@ async function handleTranslateBatch(payload: TranslateBatchPayload): Promise<Run
         {
           batchStartId: payload.startId,
           batchEndId: payload.endId,
+          sourceLanguageCode: payload.sourceLanguageCode,
+          direction: payload.direction,
           contextBefore: payload.contextBefore,
           contextAfter: payload.contextAfter,
           targetTokens: payload.targetTokens,

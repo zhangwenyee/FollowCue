@@ -5,15 +5,18 @@ export type TimingPrecision =
   | 'interpolated';
 
 export type TrackKind = 'manual' | 'asr';
+export type TranslationDirection = 'to-zh' | 'zh-to-en';
 
 export interface CaptionTrackInfo {
   id: string;
   languageCode: string;
   name: string;
+  rawName?: string;
   kind: TrackKind;
   vssId: string;
   isTranslatable?: boolean;
   baseUrl?: string;
+  isOriginalLanguage?: boolean;
 }
 
 export interface Json3Segment {
@@ -53,8 +56,9 @@ export interface SubtitleCue {
   startMs: number;
   endMs: number;
   rawEndMs: number;
-  en: string;
-  zh?: string;
+  en: string; // Primary source-language text (kept named `en` for backward compat; holds original language text)
+  zh?: string; // Translated target-language text (Chinese when direction='to-zh', English when direction='zh-to-en')
+  direction?: TranslationDirection;
   zhStatus: 'none' | 'pending' | 'ready' | 'error';
   precisionStart: TimingPrecision;
   precisionEnd: TimingPrecision;
@@ -122,6 +126,8 @@ export interface PlayerSessionStatus {
   enabled: boolean;
   state: PlayerRuntimeState;
   message?: string;
+  detectedAudioLanguage?: string | null;
+  direction?: TranslationDirection;
   availableTracks: CaptionTrackInfo[];
   activeTrackId: string | null;
   activeTrackKind: TrackKind | null;

@@ -6,6 +6,7 @@ import type {
   Json3Payload,
   PlayerSessionStatus,
   TrackKind,
+  TranslationDirection,
 } from './types';
 
 export const BRIDGE_NAMESPACE = 'FOLLOWCUE_BRIDGE_V1';
@@ -16,6 +17,7 @@ export type MainToContentEvent =
       direction: 'MAIN_TO_CONTENT';
       type: 'TRACKLIST_SNAPSHOT';
       videoId: string | null;
+      detectedAudioLanguage: string | null;
       tracks: CaptionTrackInfo[];
       currentNativeTrack: Record<string, unknown> | null;
     }
@@ -69,6 +71,8 @@ export interface TranslateBatchPayload {
   videoId: string;
   trackId: string;
   trackKind: TrackKind;
+  sourceLanguageCode: string;
+  direction: TranslationDirection;
   tokensFingerprint: string;
   batchIndex: number;
   priority: number; // 0 = immediate P0, 1 = next lookahead P1, 2 = background P2
