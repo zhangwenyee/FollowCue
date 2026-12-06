@@ -19,8 +19,8 @@ export const RECOMMENDED_OPENAI_MODELS = [
   'gpt-4o-mini',
 ] as const;
 
-export const DEFAULT_STRATEGY_PROMPT = `1. 断句原则：按完整的英语语义断句。短句及中等长度完整句（通常 16 词以内）保持为单独一条字幕；切勿将句号、问号、感叹号分隔的两句话合并到同一条；遇到超过 16~20 词的长复合句，在从句连接词（如 because / when / if / which / that / but / and）或自然停顿逗号处切开，使每条字幕表达一个清晰自洽的子句意思。
-2. 译文风格：翻译为自然、地道、口语化的简体中文，准确贴合视频上下文语境。每条中文只翻译当前这一条英文片段对应的意思，不要把前后相邻句子的含义串入本句，也不要输出（呼噜声）、（掌声）等环境音括号注释。`;
+export const DEFAULT_STRATEGY_PROMPT = `1. 断句原则：严格一意一句、短促易读。严禁将句号、问号、感叹号分隔的多句话合并到同一条字幕！英文/外语每条严格控制在 16 词以内（理想 6~14 词），中文每条控制在 24 字以内；遇到超过该长度的长句或口语流水句，必须在从句连接词（如 because / cuz / when / where / if / so / and / but / which / that）或自然停顿处切分为多条短字幕。
+2. 译文风格：翻译为自然、地道、口语化的译文，准确贴合视频上下文语境。每条译文只对应当前这一小段原文的含义，不要把前后句的意思串入本句，也不要输出（呼噜声）、（掌声）等环境音括号注释。`;
 
 export const DEFAULT_SETTINGS: UserSettings = {
   enabled: true,

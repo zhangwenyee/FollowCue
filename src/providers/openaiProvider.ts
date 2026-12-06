@@ -1,4 +1,5 @@
 import {
+  autoSplitMultiSentenceSegments,
   type RawModelSegment,
   validateModelSegments,
 } from '../core/timeline/cueValidator';
@@ -378,14 +379,19 @@ export class OpenAIProvider implements LLMProvider {
       signal: req.signal,
     });
 
+    const firstCues = autoSplitMultiSentenceSegments(
+      req.targetTokens,
+      firstAttempt.cues,
+    );
     const firstCheck = validateModelSegments(
       req.batchStartId,
       req.batchEndId,
-      firstAttempt.cues,
+      firstCues,
+      { targetTokens: req.targetTokens },
     );
     if (firstCheck.valid) {
       return {
-        segments: firstAttempt.cues,
+        segments: firstCues,
         usedFallbackRanges: false,
       };
     }
@@ -400,14 +406,19 @@ export class OpenAIProvider implements LLMProvider {
       signal: req.signal,
     });
 
+    const retryCues = autoSplitMultiSentenceSegments(
+      req.targetTokens,
+      retryAttempt.cues,
+    );
     const retryCheck = validateModelSegments(
       req.batchStartId,
       req.batchEndId,
-      retryAttempt.cues,
+      retryCues,
+      { targetTokens: req.targetTokens },
     );
     if (retryCheck.valid) {
       return {
-        segments: retryAttempt.cues,
+        segments: retryCues,
         usedFallbackRanges: false,
       };
     }

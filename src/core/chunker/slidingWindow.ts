@@ -22,13 +22,13 @@ export interface BatchingOptions {
 }
 
 const DEFAULT_OPTIONS: Required<BatchingOptions> = {
-  minDurationMs: 32_000,
-  targetDurationMs: 65_000,
-  maxDurationMs: 90_000,
-  minTokens: 45,
-  targetTokens: 150,
-  maxTokens: 210,
-  contextTokenCount: 28,
+  minDurationMs: 18_000,
+  targetDurationMs: 38_000,
+  maxDurationMs: 55_000,
+  minTokens: 32,
+  targetTokens: 85,
+  maxTokens: 120,
+  contextTokenCount: 24,
 };
 
 function formatContextSlice(tokens: AtomicToken[], start: number, endExclusive: number): string {

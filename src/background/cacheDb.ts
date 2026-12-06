@@ -4,7 +4,7 @@ import {
 } from '../core/timeline/cueValidator';
 import type { CacheStats } from '../shared/types';
 
-export const PROMPT_SCHEMA_VERSION = 'v1';
+export const PROMPT_SCHEMA_VERSION = 'v2';
 const DB_NAME = 'followcue_cache_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'subtitle_batches';

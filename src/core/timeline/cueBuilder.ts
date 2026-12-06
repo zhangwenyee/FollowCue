@@ -6,6 +6,7 @@ import type {
 } from '../../shared/types';
 import { filterNonSpeechText } from '../parser/nonSpeechFilter';
 import {
+  autoSplitMultiSentenceSegments,
   joinTokensNaturally,
   type RawModelSegment,
   resolveSafeEnglishText,
@@ -112,15 +113,19 @@ export function buildSegmentedCues(
   filterAmbientSounds = true,
   direction: TranslationDirection = 'to-zh',
 ): SubtitleCue[] {
-  const validation = validateModelSegments(batchStartId, batchEndId, segments);
+  const normalizedSegments = autoSplitMultiSentenceSegments(
+    allTokens.slice(batchStartId, batchEndId + 1),
+    segments,
+  );
+  const validation = validateModelSegments(batchStartId, batchEndId, normalizedSegments);
   if (!validation.valid) {
     throw new Error(validation.error);
   }
 
-  return segments.map((seg, idx) => {
+  return normalizedSegments.map((seg, idx) => {
     const first = allTokens[seg.startId];
     const last = allTokens[seg.endId];
-    const nextSeg = idx + 1 < segments.length ? segments[idx + 1] : null;
+    const nextSeg = idx + 1 < normalizedSegments.length ? normalizedSegments[idx + 1] : null;
     const nextTokenAfterBatch =
       batchEndId + 1 < allTokens.length ? allTokens[batchEndId + 1] : null;
 

@@ -79,12 +79,16 @@ export function splitManualSegmentBySentence(text: string): string[] {
     }
 
     const lowerWord = word.toLowerCase().replace(/["'”’)\]]+$/, '');
-    if (COMMON_ABBREVIATIONS.has(lowerWord) || /^[a-z]\.$/i.test(lowerWord)) {
+    if (
+      COMMON_ABBREVIATIONS.has(lowerWord) ||
+      /^[a-z]\.$/i.test(lowerWord) ||
+      /^\d+\.$/.test(lowerWord)
+    ) {
       continue;
     }
 
     const nextWord = words[i + 1];
-    if (/^["'“‘(\[]?[\p{Lu}\p{Lo}\p{N}]/u.test(nextWord)) {
+    if (/^["'“‘(\[]?[\p{L}\p{N}]/u.test(nextWord)) {
       parts.push(buffer);
       buffer = '';
     }
