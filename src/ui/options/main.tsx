@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   buildLanguageFontStack,
   getCachedLocalFonts,
@@ -17,7 +17,11 @@ import {
 import {
   DEFAULT_OPENAI_BASE_URL,
   DEFAULT_SETTINGS,
+  detectPromptPresetId,
   getDefaultPromptForProvider,
+  getPromptPresetById,
+  PROMPT_PRESETS,
+  type PromptPresetId,
   RECOMMENDED_GEMINI_MODELS,
   RECOMMENDED_OPENAI_MODELS,
 } from '../../shared/defaults';
@@ -131,6 +135,12 @@ function OptionsApp() {
   const [geminiDraft, setGeminiDraft] = useState(DEFAULT_SETTINGS.provider.gemini);
   const [openaiDraft, setOpenaiDraft] = useState(DEFAULT_SETTINGS.provider.openai);
   const [showKey, setShowKey] = useState(false);
+  const [forceCustomMode, setForceCustomMode] = useState<Record<ActiveProviderId, boolean>>({
+    gemini: false,
+    openai: false,
+  });
+  const [promptFeedback, setPromptFeedback] = useState('');
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [geminiModels, setGeminiModels] = useState<string[]>([
     ...RECOMMENDED_GEMINI_MODELS,
@@ -172,6 +182,10 @@ function OptionsApp() {
 
     const unsub = subscribeSettings((next) => {
       setSettings(next);
+      if (!document.hasFocus()) {
+        setGeminiDraft(next.provider.gemini);
+        setOpenaiDraft(next.provider.openai);
+      }
     });
     const onHash = () => setTab(getInitialTabFromHash());
     window.addEventListener('hashchange', onHash);
@@ -270,8 +284,93 @@ function OptionsApp() {
     return { cleanGemini, cleanOpenai };
   };
 
+  const showBriefPromptFeedback = (msg: string) => {
+    setPromptFeedback(msg);
+    window.setTimeout(() => {
+      setPromptFeedback((prev) => (prev === msg ? '' : prev));
+    }, 2200);
+  };
+
+  const handleSelectPromptPreset = async (presetId: PromptPresetId) => {
+    const providerTitle = activeProvider === 'openai' ? 'OpenAI' : 'Gemini';
+
+    if (presetId === 'custom') {
+      setForceCustomMode((prev) => ({ ...prev, [activeProvider]: true }));
+      window.setTimeout(() => {
+        promptTextareaRef.current?.focus();
+      }, 20);
+      return;
+    }
+
+    const preset = getPromptPresetById(presetId);
+    setForceCustomMode((prev) => ({ ...prev, [activeProvider]: false }));
+
+    if (activeProvider === 'gemini') {
+      const next = { ...geminiDraft, customPrompt: preset.prompt };
+      setGeminiDraft(next);
+      await persistCurrentProviderDrafts(next, openaiDraft);
+    } else {
+      const next = { ...openaiDraft, customPrompt: preset.prompt };
+      setOpenaiDraft(next);
+      await persistCurrentProviderDrafts(geminiDraft, next);
+    }
+
+    showBriefPromptFeedback(`已切换 ${providerTitle} 为「${preset.shortLabel}」预设`);
+  };
+
+  const handlePromptTextareaInput = (nextValue: string) => {
+    const detected = detectPromptPresetId(nextValue);
+    setForceCustomMode((prev) => ({
+      ...prev,
+      [activeProvider]: detected === 'custom',
+    }));
+
+    if (activeProvider === 'gemini') {
+      setGeminiDraft({ ...geminiDraft, customPrompt: nextValue });
+    } else {
+      setOpenaiDraft({ ...openaiDraft, customPrompt: nextValue });
+    }
+  };
+
+  const handlePromptTextareaBlur = async () => {
+    const currentText =
+      activeProvider === 'gemini' ? geminiDraft.customPrompt : openaiDraft.customPrompt;
+    // If user cleared textarea to paste their own custom prompt across tabs, don't snap back to default on blur
+    if (!currentText.trim()) {
+      return;
+    }
+    await persistCurrentProviderDrafts();
+  };
+
+  const handleSaveCustomPrompt = async () => {
+    const currentText =
+      activeProvider === 'gemini' ? geminiDraft.customPrompt : openaiDraft.customPrompt;
+    if (!currentText.trim()) {
+      showBriefPromptFeedback('请先输入自定义 Prompt 内容，或点选上方推荐预设');
+      promptTextareaRef.current?.focus();
+      return;
+    }
+    await persistCurrentProviderDrafts();
+    showBriefPromptFeedback(
+      `已保存 ${activeProvider === 'openai' ? 'OpenAI' : 'Gemini'} 的自定义 Prompt`,
+    );
+  };
+
+  const handleClearPromptForCustomInput = () => {
+    setForceCustomMode((prev) => ({ ...prev, [activeProvider]: true }));
+    if (activeProvider === 'gemini') {
+      setGeminiDraft({ ...geminiDraft, customPrompt: '' });
+    } else {
+      setOpenaiDraft({ ...openaiDraft, customPrompt: '' });
+    }
+    window.setTimeout(() => {
+      promptTextareaRef.current?.focus();
+    }, 20);
+  };
+
   const handleResetProviderPrompt = async () => {
     const defaultPrompt = getDefaultPromptForProvider(activeProvider);
+    setForceCustomMode((prev) => ({ ...prev, [activeProvider]: false }));
     if (activeProvider === 'gemini') {
       const next = { ...geminiDraft, customPrompt: defaultPrompt };
       setGeminiDraft(next);
@@ -281,10 +380,9 @@ function OptionsApp() {
       setOpenaiDraft(next);
       await persistCurrentProviderDrafts(geminiDraft, next);
     }
-    setConnFeedback({
-      tone: 'ok',
-      text: `已恢复 ${activeProvider === 'openai' ? 'OpenAI' : 'Gemini'} 的默认断句与翻译 Prompt。`,
-    });
+    showBriefPromptFeedback(
+      `已恢复 ${activeProvider === 'openai' ? 'OpenAI' : 'Gemini'} 为默认推荐预设`,
+    );
   };
 
   const handleTestConnection = async () => {
@@ -1089,49 +1187,122 @@ function OptionsApp() {
             </section>
 
             <section class="card">
-              <div class="card-header">
-                <div>
-                  <div class="card-title">
-                    自定义断句与翻译 Prompt（当前跟随：{activeProvider === 'openai' ? 'OpenAI' : 'Google Gemini'}）
-                  </div>
-                  <div class="hint-text">
-                    底层 JSON 编号连续性与英文原词保真规则已由系统自动锁定保护；您可在此自由定制当前模型服务的断句粒度与中文翻译风格，修改后自动生成对应的新译文缓存。
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={handleResetProviderPrompt}
-                >
-                  恢复默认 Prompt
-                </button>
-              </div>
+              {(() => {
+                const currentPromptText =
+                  activeProvider === 'gemini'
+                    ? geminiDraft.customPrompt
+                    : openaiDraft.customPrompt;
+                const detectedPresetId = detectPromptPresetId(currentPromptText);
+                const activePresetId: PromptPresetId = forceCustomMode[activeProvider]
+                  ? 'custom'
+                  : detectedPresetId;
 
-              {activeProvider === 'gemini' ? (
-                <textarea
-                  class="textarea"
-                  value={geminiDraft.customPrompt}
-                  onInput={(e) =>
-                    setGeminiDraft({
-                      ...geminiDraft,
-                      customPrompt: (e.target as HTMLTextAreaElement).value,
-                    })
-                  }
-                  onBlur={() => void persistCurrentProviderDrafts()}
-                />
-              ) : (
-                <textarea
-                  class="textarea"
-                  value={openaiDraft.customPrompt}
-                  onInput={(e) =>
-                    setOpenaiDraft({
-                      ...openaiDraft,
-                      customPrompt: (e.target as HTMLTextAreaElement).value,
-                    })
-                  }
-                  onBlur={() => void persistCurrentProviderDrafts()}
-                />
-              )}
+                return (
+                  <>
+                    <div class="card-header">
+                      <div>
+                        <div class="card-title">
+                          断句与翻译风格 Prompt（当前跟随：
+                          {activeProvider === 'openai' ? 'OpenAI' : 'Google Gemini'}）
+                        </div>
+                        <div class="hint-text">
+                          可直接点选内置的三套精选预设，也可选择「自定义输入」或在下方编辑框自由修改。底层 JSON 结构、词号连续性与单句长度上限均由系统自动锁定保护。
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={handleResetProviderPrompt}
+                      >
+                        恢复默认预设
+                      </button>
+                    </div>
+
+                    <div class="prompt-preset-grid">
+                      {PROMPT_PRESETS.map((preset) => {
+                        const isSelected = activePresetId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            class="prompt-preset-card"
+                            data-active={String(isSelected)}
+                            onClick={() => void handleSelectPromptPreset(preset.id)}
+                          >
+                            <div class="prompt-preset-head">
+                              <span class="prompt-preset-title">{preset.label}</span>
+                              <span class="prompt-preset-badge">
+                                {isSelected ? '当前使用' : '点选应用'}
+                              </span>
+                            </div>
+                            <div class="prompt-preset-desc">{preset.description}</div>
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        class="prompt-preset-card"
+                        data-active={String(activePresetId === 'custom')}
+                        onClick={() => void handleSelectPromptPreset('custom')}
+                      >
+                        <div class="prompt-preset-head">
+                          <span class="prompt-preset-title">自定义输入</span>
+                          <span class="prompt-preset-badge">
+                            {activePresetId === 'custom' ? '当前编辑中' : '自由编写'}
+                          </span>
+                        </div>
+                        <div class="prompt-preset-desc">
+                          三套预设不满足诉求时，可基于任意预设微调，或清空完全按个人偏好编写专属指令
+                        </div>
+                      </button>
+                    </div>
+
+                    <div class="prompt-editor-bar">
+                      <span class="hint-text">
+                        {activePresetId === 'custom'
+                          ? '自定义输入模式：支持直接编辑或粘贴您的专属 Prompt（失焦或点击保存即刻生效）'
+                          : '当前展示所选预设内容；您也可以直接在下方文本框中增删字句，修改后将自动切换为「自定义输入」'}
+                      </span>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          class="btn"
+                          onClick={handleClearPromptForCustomInput}
+                        >
+                          清空重写
+                        </button>
+                        {activePresetId === 'custom' && (
+                          <button
+                            type="button"
+                            class="btn btn-primary"
+                            onClick={() => void handleSaveCustomPrompt()}
+                          >
+                            保存自定义 Prompt
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <textarea
+                      ref={promptTextareaRef}
+                      class="textarea"
+                      placeholder="在此输入您的自定义断句与翻译风格要求（例如：偏学术直译、保留特定领域术语、语气偏好等）…"
+                      value={currentPromptText}
+                      onInput={(e) =>
+                        handlePromptTextareaInput((e.target as HTMLTextAreaElement).value)
+                      }
+                      onBlur={() => void handlePromptTextareaBlur()}
+                    />
+
+                    {promptFeedback && (
+                      <div class="status-banner" data-tone="ok">
+                        {promptFeedback}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </section>
           </>
         )}

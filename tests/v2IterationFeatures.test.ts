@@ -7,7 +7,10 @@ import { composeSegmentationSystemPrompt } from '../src/providers/promptBuilder'
 import {
   computePromptHash,
   DEFAULT_STRATEGY_PROMPT,
+  detectPromptPresetId,
+  getPromptPresetById,
   mergeWithDefaults,
+  PROMPT_PRESETS,
 } from '../src/shared/defaults';
 import type { Json3Payload } from '../src/shared/types';
 
@@ -136,6 +139,44 @@ describe('Per-Provider Custom Prompts & Cache Key Linkage', () => {
       endId: 9,
     });
     expect(keyA).not.toBe(keyB);
+  });
+
+  it('recognizes all 3 built-in prompt presets and switches cleanly to custom on user edits', () => {
+    expect(PROMPT_PRESETS.map((p) => p.id)).toEqual(['cinema', 'listening', 'tech_auto']);
+    expect(detectPromptPresetId(DEFAULT_STRATEGY_PROMPT)).toBe('cinema');
+
+    const hashes = new Set<string>();
+    for (const preset of PROMPT_PRESETS) {
+      expect(detectPromptPresetId(preset.prompt)).toBe(preset.id);
+      expect(getPromptPresetById(preset.id).prompt).toBe(preset.prompt);
+      hashes.add(computePromptHash(preset.prompt));
+    }
+    // Each built-in preset produces a distinct cache hash
+    expect(hashes.size).toBe(3);
+
+    // Custom user prompt is detected as 'custom' and preserved verbatim across settings merge
+    const userCustom = '请使用纪录片旁白口吻翻译，保留拉丁学名原文。';
+    expect(detectPromptPresetId(userCustom)).toBe('custom');
+
+    const merged = mergeWithDefaults({
+      provider: {
+        active: 'gemini',
+        gemini: {
+          apiKey: 'AIzaKey',
+          model: 'gemini-3.8-flash',
+          customPrompt: userCustom,
+        },
+        openai: {
+          apiKey: 'sk-key',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-5.4-mini',
+          customPrompt: getPromptPresetById('tech_auto').prompt,
+        },
+      },
+    });
+    expect(detectPromptPresetId(merged.provider.gemini.customPrompt)).toBe('custom');
+    expect(merged.provider.gemini.customPrompt).toBe(userCustom);
+    expect(detectPromptPresetId(merged.provider.openai.customPrompt)).toBe('tech_auto');
   });
 });
 

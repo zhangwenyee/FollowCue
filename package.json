@@ -1,6 +1,6 @@
 {
   "name": "followcue",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "随声字幕 (FollowCue) — YouTube 智能双语随声字幕扩展",
   "type": "module",

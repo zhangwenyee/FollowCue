@@ -3,7 +3,11 @@ import { useEffect, useState } from 'preact/hooks';
 import { getSettings, subscribeSettings, updateSettings } from '../../platform/storage';
 import {
   DEFAULT_SETTINGS,
+  detectPromptPresetId,
   getActiveProviderCredentials,
+  getPromptPresetById,
+  PROMPT_PRESETS,
+  type PromptPresetId,
   RECOMMENDED_GEMINI_MODELS,
   RECOMMENDED_OPENAI_MODELS,
 } from '../../shared/defaults';
@@ -112,6 +116,38 @@ function PopupApp() {
     }
   };
 
+  const handlePromptPresetChange = async (value: string) => {
+    if (value === '__edit_custom__') {
+      openOptionsSection('model');
+      return;
+    }
+    if (value === 'custom') {
+      return;
+    }
+    const preset = getPromptPresetById(value as Exclude<PromptPresetId, 'custom'>);
+    if (settings.provider.active === 'openai') {
+      await updateSettings({
+        provider: {
+          ...settings.provider,
+          openai: {
+            ...settings.provider.openai,
+            customPrompt: preset.prompt,
+          },
+        },
+      });
+    } else {
+      await updateSettings({
+        provider: {
+          ...settings.provider,
+          gemini: {
+            ...settings.provider.gemini,
+            customPrompt: preset.prompt,
+          },
+        },
+      });
+    }
+  };
+
   const handleRetranslateVideo = async () => {
     await sendToActiveYouTubeTab({ type: 'RETRANSLATE_CURRENT_VIDEO' });
     window.setTimeout(refreshStatus, 250);
@@ -127,6 +163,7 @@ function PopupApp() {
   };
 
   const activeCreds = getActiveProviderCredentials(settings);
+  const activePromptPresetId = detectPromptPresetId(activeCreds.customPrompt);
   const providerLabel = activeCreds.providerId === 'openai' ? 'OpenAI' : 'Gemini';
   const hasApiKey = Boolean(activeCreds.apiKey.trim());
   const modelChoices =
@@ -248,6 +285,27 @@ function PopupApp() {
                 {m}
               </option>
             ))}
+          </select>
+        </div>
+
+        <div class="row">
+          <span>译风预设</span>
+          <select
+            class="select-input"
+            value={activePromptPresetId}
+            onChange={(e) =>
+              void handlePromptPresetChange((e.target as HTMLSelectElement).value)
+            }
+          >
+            {PROMPT_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.shortLabel}
+              </option>
+            ))}
+            {activePromptPresetId === 'custom' && (
+              <option value="custom">自定义 Prompt（生效中）</option>
+            )}
+            <option value="__edit_custom__">自定义输入 / 编辑…</option>
           </select>
         </div>
       </div>
