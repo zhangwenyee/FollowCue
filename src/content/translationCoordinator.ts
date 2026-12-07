@@ -192,7 +192,15 @@ export class TranslationCoordinator {
         contextAfter: batch.contextAfter,
         targetTokens: this.tokens
           .slice(batch.startId, batch.endId + 1)
-          .map((t) => ({ id: t.id, text: t.text })),
+          .map((t) => {
+            const next = t.id < batch.endId ? this.tokens[t.id + 1] : undefined;
+            const pauseAfterMs = next
+              ? Math.max(0, Math.round(next.startMs - t.effectiveEndMs))
+              : 0;
+            return pauseAfterMs > 0
+              ? { id: t.id, text: t.text, pauseAfterMs }
+              : { id: t.id, text: t.text };
+          }),
         fallbackRanges: this.batchFallbackRanges.get(batchIndex) ?? [],
         bypassCache: this.bypassCacheOnce,
       },

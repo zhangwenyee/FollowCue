@@ -374,6 +374,7 @@ class FollowCuePageController {
       return;
     }
 
+    this.badge.hide();
     this.rawPayload = payload;
     const parsedTokens = parseJson3ToTokens(payload, track.kind, {
       filterAmbientSounds: this.settings.filterAmbientSounds,

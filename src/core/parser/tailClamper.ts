@@ -23,12 +23,12 @@ export function estimateMaxTokenSpeakMs(text: string): number {
 
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
   if (wordCount > 1) {
-    const baseMulti = nonCjkClean.length * 75 + wordCount * 140 + 200;
-    return Math.max(500, Math.min(2400, baseMulti));
+    const baseMulti = nonCjkClean.length * 72 + wordCount * 135 + 190;
+    return Math.max(480, Math.min(2400, baseMulti));
   }
   const charLen = Math.max(1, nonCjkClean.length);
-  const estimated = charLen * 85 + 260;
-  return Math.max(360, Math.min(950, estimated));
+  const estimated = charLen * 72 + 210;
+  return Math.max(320, Math.min(820, estimated));
 }
 
 /**
@@ -52,7 +52,7 @@ export function clampAsrTokenTail(
   }
 
   const gapToNext = nextTokenStartMs !== null ? nextTokenStartMs - startMs : Infinity;
-  if (gapToNext > maxSpeakMs + 220) {
+  if (gapToNext > maxSpeakMs + 140) {
     return {
       effectiveEndMs: startMs + maxSpeakMs,
       clamped: true,
@@ -65,4 +65,42 @@ export function clampAsrTokenTail(
     effectiveEndMs: Math.max(startMs + 80, bounded),
     clamped: false,
   };
+}
+
+/**
+ * Clamps manual subtitle block duration when an uploaded SRT/VTT block hangs
+ * for many seconds over silent B-roll / music after speech has already finished.
+ */
+export function clampManualBlockTail(
+  text: string,
+  startMs: number,
+  boundedEndMs: number,
+  nextBlockStartMs: number | null,
+): ClampResult {
+  const cjkMatches = text.match(CJK_CHAR_RE);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjkText = text.replace(CJK_CHAR_RE, ' ').trim();
+  const nonCjkWords = nonCjkText
+    ? nonCjkText.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+    : 0;
+
+  const maxBlockSpeakMs = Math.max(
+    1800,
+    Math.min(9000, cjkCount * 260 + nonCjkWords * 460 + 950),
+  );
+  const duration = boundedEndMs - startMs;
+
+  if (duration <= maxBlockSpeakMs) {
+    return { effectiveEndMs: boundedEndMs, clamped: false };
+  }
+
+  const gapToNext = nextBlockStartMs !== null ? nextBlockStartMs - startMs : Infinity;
+  if (gapToNext > maxBlockSpeakMs + 500) {
+    return {
+      effectiveEndMs: startMs + maxBlockSpeakMs,
+      clamped: true,
+    };
+  }
+
+  return { effectiveEndMs: boundedEndMs, clamped: false };
 }

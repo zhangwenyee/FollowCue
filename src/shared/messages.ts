@@ -80,7 +80,7 @@ export interface TranslateBatchPayload {
   endId: number;
   contextBefore: string;
   contextAfter: string;
-  targetTokens: Array<{ id: number; text: string }>;
+  targetTokens: Array<{ id: number; text: string; pauseAfterMs?: number }>;
   fallbackRanges: Array<{ startId: number; endId: number; en: string }>;
   bypassCache?: boolean;
 }

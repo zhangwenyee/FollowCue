@@ -4,6 +4,7 @@ import { splitManualSegmentBySentence } from '../parser/json3Parser';
 export interface TokenIdText {
   id: number;
   text: string;
+  pauseAfterMs?: number;
 }
 
 export interface RawModelSegment {
@@ -22,10 +23,108 @@ export interface CueValidationOptions {
   targetTokens?: TokenIdText[];
   maxWordsPerCue?: number;
   maxCjkCharsPerCue?: number;
+  maxInternalSilenceMs?: number;
 }
 
 const DEFAULT_MAX_WORDS_PER_CUE = 24;
 const DEFAULT_MAX_CJK_CHARS_PER_CUE = 36;
+const DEFAULT_MAX_INTERNAL_SILENCE_MS = 1200;
+
+const SHORT_EN_TO_ZH_INTERJECTIONS: Record<string, string> = {
+  ok: '好',
+  okay: '好',
+  alright: '好了',
+  allright: '好了',
+  yeah: '嗯',
+  yep: '嗯',
+  yes: '是的',
+  right: '对',
+  so: '那么',
+  well: '嗯',
+  oh: '哦',
+  ah: '啊',
+  hey: '嘿',
+  wow: '哇',
+  no: '不',
+  nope: '不',
+  now: '现在',
+  anyway: '总之',
+};
+
+const SHORT_ZH_TO_EN_INTERJECTIONS: Record<string, string> = {
+  好: 'Okay',
+  好的: 'Okay',
+  好吧: 'Alright',
+  行: 'Alright',
+  嗯: 'Yeah',
+  对: 'Right',
+  是的: 'Yes',
+  那么: 'So',
+  那: 'So',
+  哦: 'Oh',
+  哇: 'Wow',
+};
+
+export function translateShortInterjection(
+  srcText: string,
+  targetIsEnglish = false,
+): string | null {
+  const norm = normalizeAlphaNumeric(srcText);
+  if (!norm) return null;
+  const endsWithComma = /[,，、]\s*["'”’）)\]]*$/.test(srcText.trim());
+  const endsWithQuestion = /[?？]\s*["'”’）)\]]*$/.test(srcText.trim());
+  const endsWithExclaim = /[!！]\s*["'”’）)\]]*$/.test(srcText.trim());
+
+  if (targetIsEnglish) {
+    const base = SHORT_ZH_TO_EN_INTERJECTIONS[norm];
+    if (!base) return null;
+    const punct = endsWithQuestion ? '?' : endsWithExclaim ? '!' : endsWithComma ? ',' : '.';
+    return `${base}${punct}`;
+  }
+
+  const base = SHORT_EN_TO_ZH_INTERJECTIONS[norm];
+  if (!base) return null;
+  const punct = endsWithQuestion ? '？' : endsWithExclaim ? '！' : endsWithComma ? '，' : '。';
+  return `${base}${punct}`;
+}
+
+function pairTargetSentences(
+  srcSentences: string[],
+  tgtSentences: string[],
+): string[] | null {
+  if (tgtSentences.length === srcSentences.length) {
+    return tgtSentences;
+  }
+
+  // Handle common LLM omission where a trailing/leading 1-2 word interjection (e.g. "Okay,")
+  // was left untranslated while substantive sentences match 1-to-1
+  if (tgtSentences.length > 0 && tgtSentences.length < srcSentences.length) {
+    const targetIsEnglish = !CJK_CHAR_RE.test(tgtSentences.join(''));
+    CJK_CHAR_RE.lastIndex = 0;
+
+    const interjectionTranslations = srcSentences.map((s) =>
+      translateShortInterjection(s, targetIsEnglish),
+    );
+    const nonInterjectionIndices = srcSentences
+      .map((_, idx) => idx)
+      .filter((idx) => interjectionTranslations[idx] === null);
+
+    if (nonInterjectionIndices.length === tgtSentences.length) {
+      const paired = new Array<string>(srcSentences.length);
+      let tCursor = 0;
+      for (let i = 0; i < srcSentences.length; i++) {
+        if (interjectionTranslations[i] !== null) {
+          paired[i] = interjectionTranslations[i]!;
+        } else {
+          paired[i] = tgtSentences[tCursor++];
+        }
+      }
+      return paired;
+    }
+  }
+
+  return null;
+}
 
 const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
@@ -103,7 +202,8 @@ export function autoSplitMultiSentenceSegments(
     }
 
     const tgtSentences = splitManualSegmentBySentence(seg.zh);
-    if (tgtSentences.length !== srcSentences.length) {
+    const pairedTargets = pairTargetSentences(srcSentences, tgtSentences);
+    if (!pairedTargets) {
       result.push(seg);
       continue;
     }
@@ -175,7 +275,7 @@ export function autoSplitMultiSentenceSegments(
         startId: subStartId,
         endId: matchedEndId,
         enPunctuated: srcSentences[sIdx],
-        zh: tgtSentences[sIdx],
+        zh: pairedTargets[sIdx],
       });
     }
 
@@ -225,10 +325,12 @@ export function validateModelSegments(
   }
 
   const tokenById = options?.targetTokens
-    ? new Map<number, string>(options.targetTokens.map((t) => [t.id, t.text]))
+    ? new Map<number, TokenIdText>(options.targetTokens.map((t) => [t.id, t]))
     : null;
   const maxWords = options?.maxWordsPerCue ?? DEFAULT_MAX_WORDS_PER_CUE;
   const maxCjkChars = options?.maxCjkCharsPerCue ?? DEFAULT_MAX_CJK_CHARS_PER_CUE;
+  const maxInternalSilenceMs =
+    options?.maxInternalSilenceMs ?? DEFAULT_MAX_INTERNAL_SILENCE_MS;
 
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
@@ -248,13 +350,20 @@ export function validateModelSegments(
       };
     }
 
-    // Enforce single-sentence / max-length cap whenever a cue spans 2+ splittable tokens
+    // Enforce acoustic silence barrier + single-sentence / max-length cap whenever a cue spans 2+ splittable tokens
     if (tokenById && seg.endId > seg.startId) {
       const spanTokens: TokenIdText[] = [];
       for (let tid = seg.startId; tid <= seg.endId; tid++) {
-        const txt = tokenById.get(tid);
-        if (txt !== undefined) {
-          spanTokens.push({ id: tid, text: txt });
+        const tok = tokenById.get(tid);
+        if (tok !== undefined) {
+          spanTokens.push(tok);
+          if (tid < seg.endId && (tok.pauseAfterMs ?? 0) >= maxInternalSilenceMs) {
+            const pauseSec = ((tok.pauseAfterMs ?? 0) / 1000).toFixed(1);
+            return {
+              valid: false,
+              error: `Segment ${i} (${seg.startId}..${seg.endId}) bridges across a ${pauseSec}s silence gap after token ${tid} ("${tok.text}"). Split into separate cues at every <PAUSE> silence gap so subtitles clear when speech stops.`,
+            };
+          }
         }
       }
 
@@ -276,7 +385,7 @@ export function validateModelSegments(
           };
         }
 
-        if (seg.enPunctuated && (words >= 12 || cjkChars >= 18)) {
+        if (seg.enPunctuated && (words >= 5 || cjkChars >= 8)) {
           const sentenceCount = splitManualSegmentBySentence(seg.enPunctuated).length;
           if (sentenceCount >= 2) {
             return {

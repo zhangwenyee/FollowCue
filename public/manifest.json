@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "随声字幕 · FollowCue",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "YouTube 智能原声双语随声字幕：按完整语义断句，开口即现、句尾清屏，支持外语译中与原声中译英。",
   "icons": {
     "16": "icons/icon-16.png",

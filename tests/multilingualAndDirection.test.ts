@@ -4,17 +4,22 @@ import {
   resolveTranslationDirection,
 } from '../src/content/captionSource';
 import { detectSpokenAudioLanguageFromData } from '../src/content/mainWorldBridge';
+import { createTokenBatches } from '../src/core/chunker/slidingWindow';
 import {
   parseJson3ToTokens,
   splitManualSegmentBySentence,
 } from '../src/core/parser/json3Parser';
 import { buildSegmentedCues } from '../src/core/timeline/cueBuilder';
+import { findActiveCue } from '../src/core/timeline/cueLookup';
 import {
   autoSplitMultiSentenceSegments,
   validateModelSegments,
 } from '../src/core/timeline/cueValidator';
 import { GeminiProvider } from '../src/providers/geminiProvider';
-import { composeSegmentationSystemPrompt } from '../src/providers/promptBuilder';
+import {
+  buildSegmentationUserPrompt,
+  composeSegmentationSystemPrompt,
+} from '../src/providers/promptBuilder';
 import type { AtomicToken, CaptionTrackInfo, Json3Payload } from '../src/shared/types';
 
 afterEach(() => {
@@ -125,6 +130,29 @@ describe('Original Audio Language Track Selection (防二次回译)', () => {
     const rankedFr = rankAvailableSourceTracks(frTracks, 'fr-FR');
     expect(rankedFr.map((t) => t.id)).toEqual(['.fr', 'a.fr', '.en']);
     expect(resolveTranslationDirection(rankedFr[0].languageCode)).toBe('to-zh');
+
+    // On multi-ASR auto-dubbed videos like zbkq2na9fHY (where a.ar is index 0 and a.en is index 2),
+    // must detect original English via defaultCaptionTrackIndex / .4 audioTrack instead of picking first ASR track a.ar!
+    const multiAsrDubbedTracks: CaptionTrackInfo[] = [
+      { id: 'a.ar', languageCode: 'ar', name: 'Arabic (auto)', kind: 'asr', vssId: 'a.ar' },
+      { id: 'a.de-DE', languageCode: 'de-DE', name: 'German (auto)', kind: 'asr', vssId: 'a.de-DE' },
+      { id: 'a.en', languageCode: 'en', name: 'English (auto)', kind: 'asr', vssId: 'a.en' },
+    ];
+    const detectedMultiAsr = detectSpokenAudioLanguageFromData(
+      null,
+      {
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            defaultAudioTrackIndex: 0,
+            audioTracks: [
+              { audioTrackId: 'es-US.10', defaultCaptionTrackIndex: 2 },
+            ],
+          },
+        },
+      },
+      multiAsrDubbedTracks,
+    );
+    expect(detectedMultiAsr).toBe('en');
   });
 });
 
@@ -221,7 +249,7 @@ describe('Unicode CJK & Multilingual Wording Guard + Bidirectional Prompts', () 
     const frToZhPrompt = composeSegmentationSystemPrompt(undefined, 'to-zh', 'fr');
     expect(frToZhPrompt).toContain('source spoken language: fr');
     expect(frToZhPrompt).toContain('Simplified Chinese');
-    expect(frToZhPrompt).toContain('Strict Granularity & Length Cap');
+    expect(frToZhPrompt).toContain('Strict Granularity, Length Cap & Acoustic Pause Boundaries');
   });
 });
 
@@ -392,5 +420,145 @@ describe('Anti-Lumping & Multi-Sentence Auto-Split (ql4UDfCATTo 2:46 regression)
     expect(res.segments).toHaveLength(2);
     expect(res.segments[0]).toMatchObject({ startId: 100, endId: 114, zh: '前半句。' });
     expect(res.segments[1]).toMatchObject({ startId: 115, endId: 129, zh: '后半句。' });
+  });
+});
+
+describe('Silence Clearing & Cross-Pause Isolation (zbkq2na9fHY 4:22 regression)', () => {
+  it('cuts batch BEFORE scenic silence, injects <PAUSE>, and clears screen at 4:22 even if LLM attaches "Okay,"', () => {
+    // Model exact 4:15 - 4:28 timeline on zbkq2na9fHY:
+    // 255.0s - 257.1s (4:15 - 4:17.1): "It's going to be spectacular, I think."
+    // 257.7s - 268.0s (4:17.7 - 4:28.0, including 4:22 = 262,000ms!): 10+ seconds of silent lake B-roll!
+    // 268.0s (4:28.0): Speaker resumes with "Okay," followed by next scene dialogue
+    const asrPayload: Json3Payload = {
+      events: [
+        {
+          tStartMs: 255000,
+          dDurationMs: 6000, // Rolling ASR window tries to linger to 261s
+          segs: [
+            { utf8: "it's" },
+            { utf8: ' going', tOffsetMs: 220 },
+            { utf8: ' to', tOffsetMs: 480 },
+            { utf8: ' be', tOffsetMs: 650 },
+            { utf8: ' spectacular', tOffsetMs: 920 },
+            { utf8: ' i', tOffsetMs: 1750 },
+            { utf8: ' think', tOffsetMs: 1980 }, // starts at 256,980ms
+          ],
+        },
+        {
+          tStartMs: 268000, // 4:28.0 (11 seconds later!)
+          dDurationMs: 4500,
+          segs: [
+            { utf8: 'okay' },
+            { utf8: ' let', tOffsetMs: 920 }, // 0.92s hesitation after "okay"
+            { utf8: ' us', tOffsetMs: 1150 },
+            { utf8: ' head', tOffsetMs: 1380 },
+            { utf8: ' down', tOffsetMs: 1650 },
+          ],
+        },
+      ],
+    };
+
+    const tokens = parseJson3ToTokens(asrPayload, 'asr');
+    // 1) Tail clamper clamps "think" (token 6) well before 258s
+    expect(tokens[6].text).toBe('think');
+    expect(tokens[6].effectiveEndMs).toBeLessThan(258000);
+
+    // 2) Sliding window cuts right inside the 10s silence (after token 6 "think"), NOT stranding token 7 "okay"
+    const batches = createTokenBatches(tokens, {
+      minTokens: 5,
+      targetTokens: 8,
+      maxTokens: 10,
+      minDurationMs: 5000,
+      targetDurationMs: 15000,
+      maxDurationMs: 30000,
+    });
+    expect(batches[0].endId).toBe(6);
+    expect(batches[1].startId).toBe(7);
+
+    // 3) Prompt builder injects explicit <PAUSE 10.Xs> marker when silence occurs inside a batch
+    const userPrompt = buildSegmentationUserPrompt({
+      batchStartId: 0,
+      batchEndId: 7,
+      contextBefore: '',
+      contextAfter: '',
+      targetTokens: tokens.slice(0, 8).map((t) => ({
+        id: t.id,
+        text: t.text,
+        pauseAfterMs:
+          t.id < 7 ? Math.max(0, tokens[t.id + 1].startMs - t.effectiveEndMs) : 0,
+      })),
+      fallbackRanges: [],
+    });
+    expect(userPrompt).toMatch(/\[6\] think <PAUSE 10\.\ds> \[7\] okay/);
+
+    // 4) Validator rejects any raw unsplit segment that bridges across the 10s silence
+    const silenceValidation = validateModelSegments(
+      0,
+      7,
+      [
+        {
+          startId: 0,
+          endId: 7,
+          enPunctuated: "It's going to be spectacular, I think, okay,",
+          zh: '我觉得景色一定会壮观极了，好，',
+        },
+      ],
+      {
+        targetTokens: tokens.slice(0, 8).map((t) => ({
+          id: t.id,
+          text: t.text,
+          pauseAfterMs:
+            t.id < 7 ? Math.max(0, tokens[t.id + 1].startMs - t.effectiveEndMs) : 0,
+        })),
+      },
+    );
+    expect(silenceValidation.valid).toBe(false);
+    expect(silenceValidation.error).toContain('silence gap after token 6');
+
+    // 5) Even if LLM outputs the EXACT screenshot text ("It's going to be spectacular, I think. Okay,"
+    //    with untranslated "Okay," in zh), both autoSplitMultiSentenceSegments AND buildSegmentedCues
+    //    split it cleanly so at 4:22 (262,000ms) the screen is 100% BLANK!
+    const exactScreenshotSegment = [
+      {
+        startId: 0,
+        endId: 7,
+        enPunctuated: "It's going to be spectacular, I think. Okay,",
+        zh: '我觉得景色一定会壮观极了。',
+      },
+    ];
+
+    const cues = buildSegmentedCues(tokens, 0, 7, exactScreenshotSegment);
+    expect(cues).toHaveLength(2);
+    expect(cues[0]).toMatchObject({
+      startId: 0,
+      endId: 6,
+      en: "It's going to be spectacular, I think.",
+      zh: '我觉得景色一定会壮观极了。',
+    });
+    expect(cues[0].endMs).toBeLessThan(258000);
+
+    expect(cues[1]).toMatchObject({
+      startId: 7,
+      endId: 7,
+      en: 'Okay,',
+      zh: '好，',
+      startMs: 268000,
+    });
+
+    // At 4:16 (256,000ms): Cue 0 is visible
+    expect(findActiveCue(cues, 256000)?.en).toBe("It's going to be spectacular, I think.");
+    // At 4:22 (262,000ms, during silent mountain lake shot): MUST be completely cleared (null)!
+    expect(findActiveCue(cues, 262000)).toBeNull();
+    // Even if LLM had used a comma instead of a period ("..., I think, okay,"), hard silence firewall STILL clears 4:22!
+    const commaMergedCues = buildSegmentedCues(tokens, 0, 7, [
+      {
+        startId: 0,
+        endId: 7,
+        enPunctuated: "It's going to be spectacular, I think, okay,",
+        zh: '我觉得景色一定会壮观极了。',
+      },
+    ]);
+    expect(commaMergedCues).toHaveLength(2);
+    expect(findActiveCue(commaMergedCues, 262000)).toBeNull();
   });
 });

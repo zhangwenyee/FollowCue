@@ -5,7 +5,7 @@ import type {
   TrackKind,
 } from '../../shared/types';
 import { filterAsrWordStream, filterNonSpeechText } from './nonSpeechFilter';
-import { clampAsrTokenTail } from './tailClamper';
+import { clampAsrTokenTail, clampManualBlockTail } from './tailClamper';
 
 const COMMON_ABBREVIATIONS = new Set([
   'mr.',
@@ -220,10 +220,17 @@ function parseManualJson3(payload: Json3Payload, filterAmbient: boolean): Atomic
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
     const nextBlock = i + 1 < blocks.length ? blocks[i + 1] : null;
-    const boundedEndMs =
+    const rawBoundedEndMs =
       nextBlock !== null
         ? Math.max(block.startMs + 80, Math.min(block.endMs, nextBlock.startMs))
         : block.endMs;
+    const manualClamp = clampManualBlockTail(
+      block.text,
+      block.startMs,
+      rawBoundedEndMs,
+      nextBlock ? nextBlock.startMs : null,
+    );
+    const boundedEndMs = manualClamp.effectiveEndMs;
 
     const sentences = splitManualSegmentBySentence(block.text);
     if (sentences.length <= 1) {
@@ -234,7 +241,7 @@ function parseManualJson3(payload: Json3Payload, filterAmbient: boolean): Atomic
         rawEndMs: block.endMs,
         effectiveEndMs: boundedEndMs,
         precisionStart: 'exact_segment',
-        precisionEnd: 'exact_segment',
+        precisionEnd: manualClamp.clamped ? 'tail_clamped' : 'exact_segment',
         eventIndex: block.eventIndex,
       });
       continue;

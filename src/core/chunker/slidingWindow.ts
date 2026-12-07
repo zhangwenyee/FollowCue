@@ -45,24 +45,39 @@ function scoreBoundaryCandidate(tokens: AtomicToken[], idx: number): number {
   const gapMs = next.startMs - curr.effectiveEndMs;
 
   if (/[.?!。？！]["'”’）)\]]*$/.test(curr.text)) {
-    score += 60;
+    score += 65;
   } else if (/[,;:—，；：、]["'”’）)\]]*$/.test(curr.text)) {
     score += 20;
   }
 
-  if (gapMs >= 800) {
-    score += 50;
+  // Strongly prefer cutting directly inside long acoustic silences (scenic B-roll, pauses)
+  if (gapMs >= 3000) {
+    score += 260;
+  } else if (gapMs >= 1500) {
+    score += 160;
+  } else if (gapMs >= 800) {
+    score += 80;
   } else if (gapMs >= 400) {
-    score += 30;
+    score += 35;
   } else if (gapMs >= 180) {
     score += 10;
+  }
+
+  // Heavy penalty against stranding 1-2 newly-started words right AFTER a major silence
+  // (e.g. cutting right after "Okay," following a 10s silence instead of cutting BEFORE "Okay,")
+  const prevGap1 = idx > 0 ? curr.startMs - tokens[idx - 1].effectiveEndMs : 0;
+  const prevGap2 =
+    idx > 1 ? tokens[idx - 1].startMs - tokens[idx - 2].effectiveEndMs : 0;
+  const recentMajorSilence = Math.max(prevGap1, prevGap2);
+  if (recentMajorSilence >= 1200 && gapMs < recentMajorSilence * 0.6) {
+    score -= 180;
   }
 
   return score;
 }
 
 /**
- * Partitions AtomicTokens into natural ~60-75s batches cut cleanly at sentence/pause boundaries,
+ * Partitions AtomicTokens into natural ~35-50s batches cut cleanly at sentence/silence boundaries,
  * attaching read-only surrounding context for accurate semantic segmentation and translation.
  */
 export function createTokenBatches(
@@ -89,6 +104,11 @@ export function createTokenBatches(
         minEnd - cursor + 1 < cfg.minTokens &&
         tokens[minEnd].effectiveEndMs - firstToken.startMs < cfg.minDurationMs
       ) {
+        // Stop before jumping across a multi-second scenic silence once we have a reasonable group
+        const gapAfter = tokens[minEnd + 1].startMs - tokens[minEnd].effectiveEndMs;
+        if (gapAfter >= 2000 && minEnd - cursor + 1 >= 6) {
+          break;
+        }
         minEnd++;
       }
 
@@ -113,13 +133,12 @@ export function createTokenBatches(
       if (maxEnd >= tokens.length - 1) {
         bestEnd = tokens.length - 1;
       } else {
-        // Pick the cleanest sentence/pause boundary near targetEnd within [minEnd..maxEnd]
+        // Pick the cleanest sentence/silence boundary within [searchStart..maxEnd]
         let bestScore = -Infinity;
         bestEnd = targetEnd;
-        const searchStart = Math.max(cursor, Math.min(targetEnd, minEnd));
+        const searchStart = Math.max(cursor + 3, Math.min(targetEnd, minEnd - 10));
         for (let i = searchStart; i <= maxEnd; i++) {
           const boundaryScore = scoreBoundaryCandidate(tokens, i);
-          // Slight preference for staying close to targetEnd when boundary scores tie
           const distancePenalty = Math.abs(i - targetEnd) * 0.25;
           const totalScore = boundaryScore - distancePenalty;
           if (totalScore > bestScore) {
