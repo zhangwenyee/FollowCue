@@ -15,9 +15,10 @@ interface SmileyAtlas {
   glyphs: Record<number, AtlasGlyph | undefined>;
 }
 
-interface GlyphImage {
-  element: HTMLImageElement;
-  url: string;
+interface GlyphLine {
+  text: string;
+  // Keep the decoded atlas pages referenced for as long as this line can use them.
+  pages: HTMLImageElement[];
 }
 
 // The Apple TV Cobalt build falls back to system fonts for both bundled and web font faces.
@@ -30,15 +31,15 @@ const NEEDS_NATIVE_SHAPING = /[\u0300-\u036f\u0590-\u08ff\u0900-\u0dff\u0e00-\u1
 
 export class TvSmileyAtlas {
   private data: SmileyAtlas | null = null;
-  private readonly renderedText = new WeakMap<HTMLDivElement, string>();
+  private readonly lines = new WeakMap<HTMLDivElement, GlyphLine>();
   private requested = false;
 
   constructor(private readonly onReady: () => void) {}
 
   public render(element: HTMLDivElement, text: string): void {
-    if (this.renderedText.get(element) === text) return;
+    if (this.lines.get(element)?.text === text) return;
 
-    this.renderedText.delete(element);
+    this.lines.delete(element);
     element.removeAttribute('aria-label');
     element.removeAttribute('role');
     element.textContent = text;
@@ -72,7 +73,7 @@ export class TvSmileyAtlas {
 
   private renderGlyphs(element: HTMLDivElement, text: string, atlas: SmileyAtlas): void {
     const characters = Array.from(text.replace(/\s+/g, ' '));
-    const images: GlyphImage[] = [];
+    const pageUrls = new Set<string>();
     const rendered = document.createElement('span');
     rendered.setAttribute('aria-hidden', 'true');
     let word: HTMLSpanElement | null = null;
@@ -92,7 +93,7 @@ export class TvSmileyAtlas {
       }
 
       const glyph = atlas.glyphs[char.codePointAt(0)!];
-      word.appendChild(glyph ? this.buildGlyph(glyph, atlas, images) : document.createTextNode(char));
+      word.appendChild(glyph ? this.buildGlyph(glyph, atlas, pageUrls) : document.createTextNode(char));
       const next = characters[i + 1] ?? '';
       if ((EAST_ASIAN.test(char) || EAST_ASIAN.test(next)) &&
         !OPENING_PUNCTUATION.test(char) && !CLOSING_PUNCTUATION.test(next)) {
@@ -100,16 +101,26 @@ export class TvSmileyAtlas {
       }
     }
 
-    if (images.length === 0) return;
+    if (pageUrls.size === 0) return;
 
-    // The displayed images own their decoded resources. Keep the complete text visible
-    // while those same nodes load, then reveal the whole line in one update.
-    this.renderedText.set(element, text);
+    // Mount the CSS backgrounds while regular text is still visible, so Cobalt can
+    // resolve their image references before switching to the glyph line.
+    const line: GlyphLine = { text, pages: [] };
+    this.lines.set(element, line);
     const fallback = element.firstChild!;
     rendered.style.cssText = 'position:absolute;left:0;right:0;top:0;visibility:hidden;';
     element.appendChild(rendered);
-    let remaining = images.length;
-    for (const { element: image, url } of images) {
+    let remaining = pageUrls.size;
+    const reveal = () => {
+      if (rendered.parentNode !== element) return;
+      element.removeChild(fallback);
+      element.setAttribute('role', 'img');
+      element.setAttribute('aria-label', text);
+      rendered.style.cssText = '';
+    };
+    for (const url of pageUrls) {
+      const image = document.createElement('img');
+      line.pages.push(image);
       let settled = false;
       const loaded = () => {
         if (settled) return;
@@ -117,11 +128,8 @@ export class TvSmileyAtlas {
         image.onload = null;
         image.onerror = null;
         if (rendered.parentNode !== element || --remaining !== 0) return;
-
-        element.removeChild(fallback);
-        element.setAttribute('role', 'img');
-        element.setAttribute('aria-label', text);
-        rendered.style.cssText = '';
+        // Give the staged CSS backgrounds a render pass with the pages still held.
+        requestAnimationFrame(() => requestAnimationFrame(reveal));
       };
       image.onload = loaded;
       image.onerror = () => {
@@ -129,13 +137,14 @@ export class TvSmileyAtlas {
         image.onload = null;
         image.onerror = null;
         if (rendered.parentNode === element) element.removeChild(rendered);
+        line.pages.length = 0;
       };
       image.src = url;
       if (image.complete && image.naturalWidth > 0) loaded();
     }
   }
 
-  private buildGlyph(glyph: AtlasGlyph, atlas: SmileyAtlas, images: GlyphImage[]): HTMLSpanElement {
+  private buildGlyph(glyph: AtlasGlyph, atlas: SmileyAtlas, pageUrls: Set<string>): HTMLSpanElement {
     const [pageIndex, x, y, width, height, offsetX, offsetY, advance] = glyph;
     const page = atlas.pages[pageIndex];
     const em = (value: number) => `${(value / atlas.units).toFixed(4)}em`;
@@ -143,17 +152,14 @@ export class TvSmileyAtlas {
     pen.style.cssText = `display:inline-block;position:relative;width:${em(advance)};height:1em;vertical-align:-0.2em;`;
 
     if (width > 0 && height > 0 && page) {
+      const url = ATLAS_BASE + page.file;
       const ink = document.createElement('span');
       ink.style.cssText =
         `position:absolute;left:${em(offsetX)};top:${em(atlas.units * 0.8 - offsetY - height)};` +
-        `width:${em(width)};height:${em(height)};overflow:hidden;`;
-      const image = document.createElement('img');
-      image.alt = '';
-      image.style.cssText =
-        `position:absolute;left:${em(-x)};top:${em(-y)};` +
-        `width:${em(page.width)};height:${em(page.height)};max-width:none;max-height:none;`;
-      ink.appendChild(image);
-      images.push({ element: image, url: ATLAS_BASE + page.file });
+        `width:${em(width)};height:${em(height)};` +
+        `background-image:url("${url}");background-repeat:no-repeat;` +
+        `background-size:${em(page.width)} ${em(page.height)};background-position:${em(-x)} ${em(-y)};`;
+      pageUrls.add(url);
       pen.appendChild(ink);
     }
 

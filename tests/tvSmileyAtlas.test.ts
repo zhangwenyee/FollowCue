@@ -49,7 +49,9 @@ class TestNode {
 function setup() {
   const host = { __followCueTvSmileyAtlasReady: (_atlas: unknown) => {} };
   const images: TestNode[] = [];
+  const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('window', host);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
   vi.stubGlobal('document', {
     head: new TestNode(),
     createElement(tag: string) {
@@ -75,14 +77,14 @@ function setup() {
       ['字'.charCodeAt(0)]: [1, 0, 0, 50, 60, 0, 0, 70],
     },
   });
-  return { line, images, render };
+  return { line, images, render, advanceFrame: () => frames.shift()?.(0) };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Apple TV subtitle glyph images', () => {
-  it('displays the original line until every displayed glyph image is ready', () => {
-    const { line, images } = setup();
+  it('displays the original line until every atlas page is ready and backgrounds have a render pass', () => {
+    const { line, images, advanceFrame } = setup();
     expect(images).toHaveLength(2);
     expect(line.textContent).toBe('汉字');
     expect(line.children[1].style.cssText).toContain('visibility:hidden');
@@ -92,13 +94,16 @@ describe('Apple TV subtitle glyph images', () => {
     expect(line.attributes.has('aria-label')).toBe(false);
 
     images[1].onload?.();
+    advanceFrame();
+    expect(line.textContent).toBe('汉字');
+    advanceFrame();
     expect(line.children).toHaveLength(1);
     expect(line.children[0].style.cssText).toBe('');
     expect(line.attributes.get('aria-label')).toBe('汉字');
   });
 
   it('keeps the full text on failure and ignores loads from a previous cue', () => {
-    const { line, images, render } = setup();
+    const { line, images, render, advanceFrame } = setup();
     images[0].onerror?.();
     images[1].onload?.();
     expect(line.children).toHaveLength(1);
@@ -112,6 +117,8 @@ describe('Apple TV subtitle glyph images', () => {
     expect(line.attributes.has('aria-label')).toBe(false);
 
     images[4].onload?.();
+    advanceFrame();
+    advanceFrame();
     expect(line.attributes.get('aria-label')).toBe('汉');
   });
 });
