@@ -6,8 +6,6 @@ import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
 const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
 const TV_STATUS_ID = 'followcue-tv-status-pill';
-const PROBE_ID = 'followcue-tv-font-comparison';
-const PROBE_TEXT = 'Ag09! Hello 2025. 《得意黑》字幕测试。';
 
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
@@ -176,21 +174,6 @@ export class TvSubtitleOverlay {
     if (!body) return false;
     const s = getTvUiScale();
     const scaleChanged = s !== this.lastUiScale;
-    if (!document.getElementById(PROBE_ID)) {
-      const box = document.createElement('div');
-      box.style.cssText = 'position:fixed;top:8%;left:7%;background:#101622;border:4px solid #ffcc00;padding:24px 32px;z-index:2147483647;pointer-events:none;';
-      const baseline = document.createElement('div');
-      baseline.style.cssText = buildLineBaseCss(s) + 'font-size:56px;';
-      baseline.textContent = PROBE_TEXT;
-      const candidate = document.createElement('div');
-      candidate.id = PROBE_ID;
-      candidate.style.cssText = buildLineBaseCss(s) + 'font-size:56px;';
-      box.appendChild(baseline);
-      box.appendChild(candidate);
-      body.appendChild(box);
-      this.smiley.render(candidate, PROBE_TEXT);
-    }
-
     if (!this.topBoxEl || !document.getElementById(TV_TOP_BOX_ID)) {
       const topBox = document.createElement('div');
       topBox.id = TV_TOP_BOX_ID;
@@ -298,8 +281,6 @@ export class TvSubtitleOverlay {
   private renderText(): void {
     if (this.enLineEl) this.smiley.render(this.enLineEl, this.lastEn);
     if (this.zhLineEl) this.smiley.render(this.zhLineEl, this.lastZh);
-    const comparison = document.getElementById(PROBE_ID) as HTMLDivElement | null;
-    if (comparison) this.smiley.render(comparison, PROBE_TEXT);
   }
 
   private refreshVisibility(): void {
