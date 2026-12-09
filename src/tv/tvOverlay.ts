@@ -1,11 +1,13 @@
 import type { SubtitleCue } from '../shared/types';
 import { getTvUiScale, tvPx } from './tvScale';
+import { TvSmileyAtlas } from './tvSmileyAtlas';
 import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
 const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
 const TV_STATUS_ID = 'followcue-tv-status-pill';
-const TV_FONT_STACK = 'followcuesmiley,"PingFang SC",sans-serif';
+const PROBE_ID = 'followcue-tv-font-comparison';
+const PROBE_TEXT = 'Ag09! Hello 2025. 《得意黑》字幕测试。';
 
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
@@ -13,7 +15,7 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    `font-family:${TV_FONT_STACK};` +
+    'font-family:"PingFang SC",sans-serif;' +
     'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
@@ -47,6 +49,7 @@ export class TvSubtitleOverlay {
   private lastUiScale = 0;
   private lastEn = '';
   private lastZh = '';
+  private readonly smiley = new TvSmileyAtlas(() => this.renderText());
 
   constructor(displayMode: TvDisplayMode, enFontSize = 44, zhFontSize = 40) {
     this.displayMode = displayMode;
@@ -95,8 +98,7 @@ export class TvSubtitleOverlay {
     this.lastEn = nextEn;
     this.lastZh = nextZh;
 
-    if (this.enLineEl) this.enLineEl.textContent = nextEn;
-    if (this.zhLineEl) this.zhLineEl.textContent = nextZh;
+    this.renderText();
     this.refreshVisibility();
   }
 
@@ -152,10 +154,6 @@ export class TvSubtitleOverlay {
     this.statusEl.style.display = message ? 'block' : 'none';
   }
 
-  public checkFontRuleCount(): number {
-    return 0;
-  }
-
   public destroy(): void {
     if (this.statusTimer) {
       clearTimeout(this.statusTimer);
@@ -178,51 +176,19 @@ export class TvSubtitleOverlay {
     if (!body) return false;
     const s = getTvUiScale();
     const scaleChanged = s !== this.lastUiScale;
-
-    if (!document.getElementById('followcue-tv-font-probe')) {
+    if (!document.getElementById(PROBE_ID)) {
       const box = document.createElement('div');
-      box.id = 'followcue-tv-font-probe';
-      box.style.cssText =
-        'position:fixed;top:8%;left:7%;z-index:2147483647;background-color:#101622;border:4px solid #FFCC00;padding:24px 32px;color:#FFCC00;font-size:56px;font-weight:400;line-height:1.35;pointer-events:none;';
-      const samples = [
-        ['System', 'font-family:"PingFang SC",sans-serif;font-style:normal;'],
-        ['Bundled TTF', `font-family:${TV_FONT_STACK};font-style:normal;`],
-      ];
-      for (const [label, css] of samples) {
-        const line = document.createElement('div');
-        const title = document.createElement('span');
-        title.style.cssText = 'display:inline-block;width:330px;font-family:sans-serif;';
-        title.textContent = label;
-        const sample = document.createElement('span');
-        sample.style.cssText = css;
-        sample.textContent = 'Ag09! Hello 得意黑，字幕测试';
-        line.appendChild(title);
-        line.appendChild(sample);
-        box.appendChild(line);
-      }
-      const canvas = document.createElement('canvas');
-      let canvasResult = 'Canvas 2D unavailable';
-      try {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          canvas.width = 260;
-          canvas.height = 75;
-          ctx.fillStyle = '#FFCC00';
-          ctx.fillRect(4, 4, 250, 65);
-          canvasResult = 'Canvas 2D available';
-          box.appendChild(canvas);
-        }
-      } catch {
-        // The older TV engine may expose canvas without the 2D context.
-      }
-      const graphic = document.createElement('div');
-      graphic.textContent = `${canvasResult} / Image SVG: `;
-      const image = document.createElement('img');
-      image.style.cssText = 'width:180px;height:56px;';
-      image.src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 56"><path fill="#FFCC00" d="M4 4H176L145 52H4Z"/></svg>')}`;
-      graphic.appendChild(image);
-      box.appendChild(graphic);
+      box.style.cssText = 'position:fixed;top:8%;left:7%;background:#101622;border:4px solid #ffcc00;padding:24px 32px;z-index:2147483647;pointer-events:none;';
+      const baseline = document.createElement('div');
+      baseline.style.cssText = buildLineBaseCss(s) + 'font-size:56px;';
+      baseline.textContent = PROBE_TEXT;
+      const candidate = document.createElement('div');
+      candidate.id = PROBE_ID;
+      candidate.style.cssText = buildLineBaseCss(s) + 'font-size:56px;';
+      box.appendChild(baseline);
+      box.appendChild(candidate);
       body.appendChild(box);
+      this.smiley.render(candidate, PROBE_TEXT);
     }
 
     if (!this.topBoxEl || !document.getElementById(TV_TOP_BOX_ID)) {
@@ -327,6 +293,13 @@ export class TvSubtitleOverlay {
     if (this.zhLineEl) {
       this.zhLineEl.style.fontSize = tvPx(this.zhFontSize, s);
     }
+  }
+
+  private renderText(): void {
+    if (this.enLineEl) this.smiley.render(this.enLineEl, this.lastEn);
+    if (this.zhLineEl) this.smiley.render(this.zhLineEl, this.lastZh);
+    const comparison = document.getElementById(PROBE_ID) as HTMLDivElement | null;
+    if (comparison) this.smiley.render(comparison, PROBE_TEXT);
   }
 
   private refreshVisibility(): void {
