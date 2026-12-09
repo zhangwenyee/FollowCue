@@ -58,29 +58,119 @@ export interface PlayerCaptionContext {
   tracks: CaptionTrackInfo[];
 }
 
-export function extractVideoIdFromTvLocation(href: string): string | null {
+function safeDecode(raw: string): string {
   try {
-    const parsed = new URL(href, 'https://www.youtube.com');
-    const directV = parsed.searchParams.get('v');
-    if (directV) return directV;
-
-    if (parsed.hash) {
-      const hashStr = parsed.hash.replace(/^#/, '');
-      const queryIdx = hashStr.indexOf('?');
-      if (queryIdx !== -1) {
-        const hashParams = new URLSearchParams(hashStr.slice(queryIdx + 1));
-        const hashV = hashParams.get('v');
-        if (hashV) return hashV;
-      }
-      const watchMatch = hashStr.match(/[?&]v=([a-zA-Z0-9_-]+)/);
-      if (watchMatch) return watchMatch[1];
-    }
-
-    const shortsMatch = parsed.pathname.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
-    return shortsMatch ? shortsMatch[1] : null;
+    return decodeURIComponent(raw.replace(/\+/g, ' '));
   } catch {
-    return null;
+    return raw;
   }
+}
+
+function resolveAbsoluteUrl(rawUrl: string, origin = 'https://www.youtube.com'): string {
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const cleanOrigin = origin.replace(/\/+$/, '') || 'https://www.youtube.com';
+  if (trimmed.startsWith('//')) {
+    const scheme = cleanOrigin.startsWith('http://') ? 'http:' : 'https:';
+    return scheme + trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    return cleanOrigin + trimmed;
+  }
+  return `${cleanOrigin}/${trimmed}`;
+}
+
+function splitUrlParts(absUrl: string): {
+  base: string;
+  entries: Array<[string, string]>;
+  hash: string;
+} {
+  const hashIdx = absUrl.indexOf('#');
+  const beforeHash = hashIdx === -1 ? absUrl : absUrl.slice(0, hashIdx);
+  const hash = hashIdx === -1 ? '' : absUrl.slice(hashIdx);
+  const queryIdx = beforeHash.indexOf('?');
+  const base = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+  const queryStr = queryIdx === -1 ? '' : beforeHash.slice(queryIdx + 1);
+  return {
+    base,
+    entries: parseQueryEntries(queryStr),
+    hash,
+  };
+}
+
+function parseQueryEntries(query: string): Array<[string, string]> {
+  if (!query) return [];
+  const out: Array<[string, string]> = [];
+  const pairs = query.split('&');
+  for (const part of pairs) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) {
+      out.push([safeDecode(part), '']);
+    } else {
+      out.push([safeDecode(part.slice(0, eqIdx)), safeDecode(part.slice(eqIdx + 1))]);
+    }
+  }
+  return out;
+}
+
+function serializeQueryEntries(entries: Array<[string, string]>): string {
+  return entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+}
+
+function getQueryParamFromParts(entries: Array<[string, string]>, key: string): string | null {
+  for (const [k, v] of entries) {
+    if (k === key) return v;
+  }
+  return null;
+}
+
+function getQueryParam(
+  rawUrl: string,
+  key: string,
+  origin = 'https://www.youtube.com',
+): string | null {
+  const { entries } = splitUrlParts(resolveAbsoluteUrl(rawUrl, origin));
+  return getQueryParamFromParts(entries, key);
+}
+
+function appendQueryParam(
+  rawUrl: string,
+  key: string,
+  value: string,
+  origin = 'https://www.youtube.com',
+): string {
+  const parts = splitUrlParts(resolveAbsoluteUrl(rawUrl, origin));
+  const filtered = parts.entries.filter(([k]) => k !== key);
+  filtered.push([key, value]);
+  const serialized = serializeQueryEntries(filtered);
+  return `${parts.base}${serialized ? `?${serialized}` : ''}${parts.hash}`;
+}
+
+export function extractVideoIdFromTvLocation(href: string): string | null {
+  if (!href) return null;
+  const abs = resolveAbsoluteUrl(href, 'https://www.youtube.com');
+  const parts = splitUrlParts(abs);
+
+  const directV = getQueryParamFromParts(parts.entries, 'v');
+  if (directV) return directV;
+
+  if (parts.hash) {
+    const hashBody = parts.hash.replace(/^#/, '');
+    const qIdx = hashBody.indexOf('?');
+    if (qIdx !== -1) {
+      const hashEntries = parseQueryEntries(hashBody.slice(qIdx + 1));
+      const hashV = getQueryParamFromParts(hashEntries, 'v');
+      if (hashV) return hashV;
+    }
+    const watchMatch = hashBody.match(/[?&]v=([a-zA-Z0-9_-]+)/);
+    if (watchMatch) return watchMatch[1];
+  }
+
+  const shortsMatch = parts.base.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
+  return shortsMatch ? shortsMatch[1] : null;
 }
 
 function extractTrackName(rawName: unknown, fallbackLang: string, isAsr: boolean): string {
@@ -252,23 +342,29 @@ export function extractPlayerCaptionContext(payload: unknown): PlayerCaptionCont
 
 /**
  * Rewrites a YouTube caption baseUrl to return untranslated json3 and forwards captured session params (e.g. `pot`).
+ * Implemented with pure string operations so it never depends on URLSearchParams in Cobalt.
  */
 export function buildJson3TimedTextUrl(
   baseUrl: string,
   sessionParams?: Record<string, string>,
   origin = 'https://www.youtube.com',
 ): string {
-  const urlObj = new URL(baseUrl, origin);
-  urlObj.searchParams.delete('tlang');
-  urlObj.searchParams.set('fmt', 'json3');
+  const parts = splitUrlParts(resolveAbsoluteUrl(baseUrl, origin));
+  const filtered = parts.entries.filter(([k]) => k !== 'tlang' && k !== 'fmt');
+  filtered.push(['fmt', 'json3']);
+
   if (sessionParams) {
+    const existingKeys = new Set(filtered.map(([k]) => k));
     for (const [k, v] of Object.entries(sessionParams)) {
-      if (v && !urlObj.searchParams.has(k)) {
-        urlObj.searchParams.set(k, v);
+      if (v && !existingKeys.has(k)) {
+        filtered.push([k, v]);
+        existingKeys.add(k);
       }
     }
   }
-  return urlObj.toString();
+
+  const serialized = serializeQueryEntries(filtered);
+  return `${parts.base}${serialized ? `?${serialized}` : ''}${parts.hash}`;
 }
 
 export interface TvCaptionSourceCallbacks {
@@ -285,7 +381,7 @@ interface CapturedJson3Entry {
 }
 
 /**
- * Non-intrusive network & player caption source for youtube.com/tv inside Cobalt.
+ * Zero-interference network & JSON.parse passive caption source for youtube.com/tv inside Cobalt.
  */
 export class TvCaptionSource {
   private callbacks: TvCaptionSourceCallbacks;
@@ -293,11 +389,12 @@ export class TvCaptionSource {
   private sessionParamsByVideo = new Map<string, Record<string, string>>();
   private signedUrlByTrack = new Map<string, string>();
   private capturedJson3 = new Map<string, CapturedJson3Entry>();
+  private latestVideoId: string | null = null;
 
   private installed = false;
+  private origJsonParse: typeof JSON.parse | null = null;
   private origFetch: typeof window.fetch | null = null;
   private origXhrOpen: typeof XMLHttpRequest.prototype.open | null = null;
-  private origXhrSend: typeof XMLHttpRequest.prototype.send | null = null;
 
   constructor(callbacks: TvCaptionSourceCallbacks = {}) {
     this.callbacks = callbacks;
@@ -307,6 +404,7 @@ export class TvCaptionSource {
     if (this.installed || typeof window === 'undefined') return;
     this.installed = true;
 
+    this.installJsonParseHook();
     this.installFetchHook();
     this.installXhrHook();
     this.trySeedFromGlobals();
@@ -316,6 +414,10 @@ export class TvCaptionSource {
     if (!this.installed || typeof window === 'undefined') return;
     this.installed = false;
 
+    if (this.origJsonParse) {
+      JSON.parse = this.origJsonParse;
+      this.origJsonParse = null;
+    }
     if (this.origFetch) {
       window.fetch = this.origFetch;
       this.origFetch = null;
@@ -324,11 +426,11 @@ export class TvCaptionSource {
       window.XMLHttpRequest.prototype.open = this.origXhrOpen;
       this.origXhrOpen = null;
     }
-    if (this.origXhrSend && typeof window.XMLHttpRequest === 'function') {
-      window.XMLHttpRequest.prototype.send = this.origXhrSend;
-      this.origXhrSend = null;
-    }
     this.setNativeCaptionsHidden(false);
+  }
+
+  public getLatestVideoId(): string | null {
+    return this.latestVideoId;
   }
 
   public getContext(videoId: string): PlayerCaptionContext | null {
@@ -380,22 +482,72 @@ export class TvCaptionSource {
     const targetRaw = signedUrl || track.baseUrl;
     if (!targetRaw) return null;
 
-    const fetchUrl = new URL(buildJson3TimedTextUrl(targetRaw, sessionParams, origin));
-    fetchUrl.searchParams.set(INTERNAL_FETCH_PARAM, '1');
+    const baseJson3 = buildJson3TimedTextUrl(targetRaw, sessionParams, origin);
+    const requestUrl = appendQueryParam(baseJson3, INTERNAL_FETCH_PARAM, '1', origin);
 
-    const doFetch = this.origFetch ?? window.fetch.bind(window);
-    try {
-      const resp = await doFetch(fetchUrl.toString(), { credentials: 'include' });
-      if (!resp.ok) return null;
-      const text = await resp.text();
-      if (!text.trim()) return null;
-      const parsed = JSON.parse(text) as Json3Payload;
-      if (!parsed || !Array.isArray(parsed.events)) return null;
-      this.storeCapturedJson3(videoId, track.languageCode, track.kind, track.vssId, parsed);
-      return parsed;
-    } catch {
-      return null;
+    const doFetch = this.origFetch ?? (typeof window !== 'undefined' ? window.fetch?.bind(window) : undefined);
+    if (doFetch) {
+      try {
+        const resp = await doFetch(requestUrl, { credentials: 'include' });
+        if (resp.ok) {
+          const text = await resp.text();
+          if (text.trim()) {
+            const parsed = JSON.parse(text) as Json3Payload;
+            if (parsed && Array.isArray(parsed.events)) {
+              this.storeCapturedJson3(videoId, track.languageCode, track.kind, track.vssId, parsed);
+              return parsed;
+            }
+          }
+        }
+      } catch {
+        // Fall through to 0-arg XHR fallback
+      }
     }
+
+    return this.fetchJson3ViaXhr(requestUrl, videoId, track);
+  }
+
+  private fetchJson3ViaXhr(
+    requestUrl: string,
+    videoId: string,
+    track: CaptionTrackInfo,
+  ): Promise<Json3Payload | null> {
+    if (typeof window === 'undefined' || typeof window.XMLHttpRequest !== 'function') {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      try {
+        const xhr = new window.XMLHttpRequest();
+        xhr.open('GET', requestUrl, true);
+        xhr.withCredentials = true;
+        xhr.onload = () => {
+          try {
+            if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText?.trim()) {
+              const parsed = JSON.parse(xhr.responseText) as Json3Payload;
+              if (parsed && Array.isArray(parsed.events)) {
+                this.storeCapturedJson3(
+                  videoId,
+                  track.languageCode,
+                  track.kind,
+                  track.vssId,
+                  parsed,
+                );
+                resolve(parsed);
+                return;
+              }
+            }
+          } catch {
+            // Ignore JSON parse error
+          }
+          resolve(null);
+        };
+        xhr.onerror = () => resolve(null);
+        xhr.ontimeout = () => resolve(null);
+        xhr.send();
+      } catch {
+        resolve(null);
+      }
+    });
   }
 
   private trySeedFromGlobals(expectedVideoId?: string): void {
@@ -424,6 +576,7 @@ export class TvCaptionSource {
   private ingestPlayerResponseObject(payload: unknown): void {
     const ctx = extractPlayerCaptionContext(payload);
     if (!ctx.videoId) return;
+    this.latestVideoId = ctx.videoId;
     this.contextByVideo.set(ctx.videoId, ctx);
     if (this.contextByVideo.size > 16) {
       const oldest = this.contextByVideo.keys().next().value;
@@ -435,31 +588,32 @@ export class TvCaptionSource {
   private recordTimedTextUrl(rawUrl: string): void {
     try {
       const origin = window.location?.origin || 'https://www.youtube.com';
-      const urlObj = new URL(rawUrl, origin);
-      if (urlObj.searchParams.get(INTERNAL_FETCH_PARAM) === '1') return;
+      const absUrl = resolveAbsoluteUrl(rawUrl, origin);
+      const { entries } = splitUrlParts(absUrl);
+      if (getQueryParamFromParts(entries, INTERNAL_FETCH_PARAM) === '1') return;
 
       const videoId =
-        urlObj.searchParams.get('v') ||
-        extractVideoIdFromTvLocation(window.location?.href ?? '');
+        getQueryParamFromParts(entries, 'v') ||
+        extractVideoIdFromTvLocation(window.location?.href ?? '') ||
+        this.latestVideoId;
       if (!videoId) return;
 
       const existing = this.sessionParamsByVideo.get(videoId) ?? {};
       for (const key of SESSION_FORWARD_PARAMS) {
-        const val = urlObj.searchParams.get(key);
+        const val = getQueryParamFromParts(entries, key);
         if (val) existing[key] = val;
       }
       if (Object.keys(existing).length > 0) {
         this.sessionParamsByVideo.set(videoId, existing);
       }
 
-      const lang = urlObj.searchParams.get('lang') || '';
-      const rawVss = urlObj.searchParams.get('vss_id') || '';
+      const lang = getQueryParamFromParts(entries, 'lang') || '';
+      const rawVss = getQueryParamFromParts(entries, 'vss_id') || '';
+      const kindParam = getQueryParam(absUrl, 'kind', origin);
       const kind: 'manual' | 'asr' =
-        urlObj.searchParams.get('kind') === 'asr' || rawVss.startsWith('a.')
-          ? 'asr'
-          : 'manual';
+        kindParam === 'asr' || rawVss.startsWith('a.') ? 'asr' : 'manual';
       if (lang) {
-        const cleanUrl = buildJson3TimedTextUrl(urlObj.toString(), existing, origin);
+        const cleanUrl = buildJson3TimedTextUrl(absUrl, existing, origin);
         this.signedUrlByTrack.set(`${videoId}|${lang}:${kind}`, cleanUrl);
       }
     } catch {
@@ -492,63 +646,49 @@ export class TvCaptionSource {
     this.callbacks.onJson3Captured?.(videoId, keyVss, payload);
   }
 
-  private handleTimedTextResponse(rawUrl: string, text: string): void {
-    try {
-      const origin = window.location?.origin || 'https://www.youtube.com';
-      const urlObj = new URL(rawUrl, origin);
-      if (urlObj.searchParams.get('tlang')) return;
+  private installJsonParseHook(): void {
+    if (typeof JSON === 'undefined' || typeof JSON.parse !== 'function') return;
+    const origParse = JSON.parse;
+    this.origJsonParse = origParse;
+    const self = this;
 
-      const fmt = urlObj.searchParams.get('fmt');
-      if (fmt === 'json3' && text.trim()) {
-        const parsed = JSON.parse(text) as Json3Payload;
-        if (!parsed || !Array.isArray(parsed.events)) return;
-        const videoId =
-          urlObj.searchParams.get('v') ||
-          extractVideoIdFromTvLocation(window.location?.href ?? '');
-        const lang = urlObj.searchParams.get('lang') || '';
-        if (!videoId || !lang) return;
-        const rawVss = urlObj.searchParams.get('vss_id') || '';
-        const kind: 'manual' | 'asr' =
-          urlObj.searchParams.get('kind') === 'asr' || rawVss.startsWith('a.')
-            ? 'asr'
-            : 'manual';
-        const vssId = rawVss || (kind === 'asr' ? `a.${lang}` : `.${lang}`);
-        this.storeCapturedJson3(videoId, lang, kind, vssId, parsed);
-        return;
-      }
-
-      // Non-json3 response from YouTube TV: fetch untranslated json3 sidecar preserving pot
-      if (urlObj.searchParams.get(INTERNAL_FETCH_PARAM) !== '1') {
-        void this.fetchSidecarJson3(rawUrl);
-      }
-    } catch {
-      // Ignore non-JSON payloads
-    }
-  }
-
-  private async fetchSidecarJson3(rawUrl: string): Promise<void> {
-    try {
-      const origin = window.location?.origin || 'https://www.youtube.com';
-      const videoId =
-        new URL(rawUrl, origin).searchParams.get('v') ||
-        extractVideoIdFromTvLocation(window.location?.href ?? '');
-      const sidecar = new URL(
-        buildJson3TimedTextUrl(
-          rawUrl,
-          videoId ? this.sessionParamsByVideo.get(videoId) : undefined,
-          origin,
-        ),
+    const wrappedParse: typeof JSON.parse = function (this: unknown) {
+      const res = (origParse as Function).apply(
+        this,
+        arguments as unknown as unknown[],
       );
-      sidecar.searchParams.set(INTERNAL_FETCH_PARAM, '1');
-      const doFetch = this.origFetch ?? window.fetch.bind(window);
-      const resp = await doFetch(sidecar.toString(), { credentials: 'include' });
-      if (!resp.ok) return;
-      const body = await resp.text();
-      if (body.trim()) {
-        this.handleTimedTextResponse(sidecar.toString(), body);
+      try {
+        if (
+          res &&
+          typeof res === 'object' &&
+          (res as PlayerResponseShape).videoDetails &&
+          (res as PlayerResponseShape).captions?.playerCaptionsTracklistRenderer
+        ) {
+          self.ingestPlayerResponseObject(res);
+        }
+      } catch {
+        // Never interfere with JSON.parse
+      }
+      return res;
+    };
+
+    JSON.parse = wrappedParse;
+
+    // Mirror onto window._yttv sub-realms if already initialized (matching TizenTube)
+    try {
+      const yttv = (window as unknown as {
+        _yttv?: Record<string, { JSON?: { parse?: typeof JSON.parse } }>;
+      })._yttv;
+      if (yttv && typeof yttv === 'object') {
+        for (const k of Object.keys(yttv)) {
+          const scope = yttv[k];
+          if (scope?.JSON?.parse) {
+            scope.JSON.parse = wrappedParse;
+          }
+        }
       }
     } catch {
-      // Ignore sidecar fetch failure
+      // Ignore
     }
   }
 
@@ -558,110 +698,56 @@ export class TvCaptionSource {
     this.origFetch = origFetch;
     const self = this;
 
-    window.fetch = async function (
-      input: RequestInfo | URL,
-      init?: RequestInit,
-    ): Promise<Response> {
-      const urlStr =
-        typeof input === 'string'
-          ? input
-          : input instanceof Request
-            ? input.url
-            : String(input);
-
-      if (urlStr.includes('/api/timedtext')) {
-        self.recordTimedTextUrl(urlStr);
-      }
-
-      const resp = await origFetch.call(window, input, init);
-
+    // Non-async passive wrapper: observes /api/timedtext URL only and returns origFetch verbatim
+    window.fetch = function (this: unknown) {
       try {
-        if (urlStr.includes('/youtubei/v1/player')) {
-          void resp
-            .clone()
-            .text()
-            .then((txt) => {
-              try {
-                self.ingestPlayerResponseObject(JSON.parse(txt));
-              } catch {
-                // Ignore JSON error
-              }
-            })
-            .catch(() => {});
-        } else if (
+        const input = arguments[0] as unknown;
+        const urlStr =
+          typeof input === 'string'
+            ? input
+            : input && typeof input === 'object' && typeof (input as { url?: unknown }).url === 'string'
+              ? (input as { url: string }).url
+              : '';
+        if (
+          urlStr &&
           urlStr.includes('/api/timedtext') &&
           !urlStr.includes(`${INTERNAL_FETCH_PARAM}=1`)
         ) {
-          void resp
-            .clone()
-            .text()
-            .then((txt) => self.handleTimedTextResponse(urlStr, txt))
-            .catch(() => {});
+          self.recordTimedTextUrl(urlStr);
         }
       } catch {
-        // Never interfere with YouTube fetch
+        // Never interfere with fetch
       }
-
-      return resp;
-    };
+      return (origFetch as Function).apply(
+        this || window,
+        arguments as unknown as unknown[],
+      );
+    } as typeof window.fetch;
   }
 
   private installXhrHook(): void {
     if (typeof window.XMLHttpRequest !== 'function') return;
     const proto = window.XMLHttpRequest.prototype;
     const origOpen = proto.open;
-    const origSend = proto.send;
     this.origXhrOpen = origOpen;
-    this.origXhrSend = origSend;
     const self = this;
 
-    proto.open = function (
-      this: XMLHttpRequest & { _fcUrl?: string },
-      method: string,
-      url: string | URL,
-      ...rest: unknown[]
-    ) {
+    // URL-only observer on open(); leave XMLHttpRequest.prototype.send completely untouched
+    proto.open = function (this: XMLHttpRequest) {
       try {
-        const urlStr = typeof url === 'string' ? url : String(url ?? '');
+        const rawUrl = arguments[1] as unknown;
+        const urlStr = typeof rawUrl === 'string' ? rawUrl : '';
         if (
-          (urlStr.includes('/youtubei/v1/player') ||
-            urlStr.includes('/api/timedtext')) &&
+          urlStr &&
+          urlStr.includes('/api/timedtext') &&
           !urlStr.includes(`${INTERNAL_FETCH_PARAM}=1`)
         ) {
-          this._fcUrl = urlStr;
-          if (urlStr.includes('/api/timedtext')) {
-            self.recordTimedTextUrl(urlStr);
-          }
-        } else {
-          this._fcUrl = undefined;
+          self.recordTimedTextUrl(urlStr);
         }
       } catch {
-        // Ignore
+        // Never interfere with XHR.open
       }
-      return (origOpen as Function).apply(this, [method, url, ...rest]);
-    };
-
-    proto.send = function (
-      this: XMLHttpRequest & { _fcUrl?: string },
-      body?: Document | XMLHttpRequestBodyInit | null,
-    ) {
-      const trackedUrl = this._fcUrl;
-      if (trackedUrl) {
-        this.addEventListener('load', () => {
-          try {
-            const text = typeof this.responseText === 'string' ? this.responseText : '';
-            if (!text) return;
-            if (trackedUrl.includes('/youtubei/v1/player')) {
-              self.ingestPlayerResponseObject(JSON.parse(text));
-            } else if (trackedUrl.includes('/api/timedtext')) {
-              self.handleTimedTextResponse(trackedUrl, text);
-            }
-          } catch {
-            // Ignore parse errors
-          }
-        });
-      }
-      return origSend.call(this, body);
-    };
+      return (origOpen as Function).apply(this, arguments as unknown as unknown[]);
+    } as typeof XMLHttpRequest.prototype.open;
   }
 }

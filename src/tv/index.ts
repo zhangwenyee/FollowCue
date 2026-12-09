@@ -222,7 +222,13 @@ class FollowCueTvApp {
     const videoEl = document.querySelector('video');
     this.syncController.attachVideo(videoEl);
 
-    const videoId = extractVideoIdFromTvLocation(window.location?.href ?? '');
+    const urlVideoId = extractVideoIdFromTvLocation(window.location?.href ?? '');
+    const hasActiveVideo = Boolean(
+      videoEl &&
+        (videoEl.currentSrc || videoEl.src || videoEl.readyState > 0 || videoEl.duration > 0),
+    );
+    const videoId =
+      urlVideoId || (hasActiveVideo ? this.captionSource.getLatestVideoId() : null);
     if (videoId !== this.currentVideoId) {
       this.currentVideoId = videoId;
       this.currentTrack = null;
