@@ -26,19 +26,26 @@ interface CobaltOnScreenKeyboard {
   hide?: () => Promise<void> | void;
   focus?: () => Promise<void> | void;
   blur?: () => Promise<void> | void;
-  addEventListener?: (type: string, listener: (ev: { data?: string }) => void) => void;
-  removeEventListener?: (type: string, listener: (ev: { data?: string }) => void) => void;
-  oninput?: ((ev: { data?: string }) => void) | null;
+  addEventListener?: (
+    type: string,
+    listener: (ev: { data?: string; isComposing?: boolean }) => void,
+  ) => void;
+  removeEventListener?: (
+    type: string,
+    listener: (ev: { data?: string; isComposing?: boolean }) => void,
+  ) => void;
+  oninput?: ((ev: { data?: string; isComposing?: boolean }) => void) | null;
   onhide?: ((ev: unknown) => void) | null;
+  onblur?: ((ev: unknown) => void) | null;
 }
 
 function buildRowCss(scale: number, focused: boolean): string {
   const base =
     `display:flex;align-items:center;justify-content:space-between;` +
-    `padding:${tvPx(10, scale)} ${tvPx(22, scale)};` +
-    `border-radius:${tvPx(12, scale)};margin-bottom:${tvPx(8, scale)};` +
-    `font-size:${tvPx(26, scale)};`;
-  const borderW = tvPx(3, scale);
+    `padding:${tvPx(8, scale)} ${tvPx(20, scale)};` +
+    `border-radius:${tvPx(10, scale)};margin-bottom:${tvPx(6, scale)};` +
+    `font-size:${tvPx(24, scale)};`;
+  const borderW = tvPx(2, scale);
   return focused
     ? `${base}background-color:#3B3314;border:${borderW} solid #FFCC00;color:#FFFFFF;`
     : `${base}background-color:#1F2937;border:${borderW} solid transparent;color:#F3F4F6;`;
@@ -415,7 +422,7 @@ export class TvSettingsPanel {
       let didInput = false;
       let latestValue = currentKey;
 
-      const onInput = (ev?: { data?: string }) => {
+      const onInput = (ev?: { data?: string; isComposing?: boolean }) => {
         didInput = true;
         const nextStr =
           typeof ev?.data === 'string'
@@ -424,35 +431,62 @@ export class TvSettingsPanel {
               ? osk.data
               : latestValue;
         latestValue = nextStr;
-        this.testStatusText = `正在输入 API Key: ${maskKey(latestValue)}`;
-        this.renderRows();
+        const trimmed = nextStr.trim();
+        this.saveApiKey(trimmed);
+
+        if (ev?.isComposing !== true) {
+          this.testStatusText = trimmed
+            ? 'API Key 已自动保存，请下移按「测试模型连接」'
+            : 'API Key 已清空';
+          this.cleanupOsk();
+          try {
+            osk.blur?.();
+            osk.hide?.();
+          } catch {
+            // Ignore dismiss errors
+          }
+          this.renderRows();
+        } else {
+          this.testStatusText = `正在输入 API Key: ${maskKey(nextStr)}`;
+          this.renderRows();
+        }
       };
 
-      const onHide = () => {
-        this.cleanupOsk();
+      const finishDismiss = () => {
+        if (!this.oskActive) return;
         const finalCandidate =
-          typeof osk.data === 'string' && (!didInput || osk.data !== currentKey)
-            ? osk.data
-            : latestValue;
-        if (didInput || finalCandidate !== currentKey) {
-          const trimmed = finalCandidate.trim();
+          didInput
+            ? latestValue
+            : typeof osk.data === 'string'
+              ? osk.data
+              : latestValue;
+        const trimmed = finalCandidate.trim();
+        if (didInput || trimmed !== currentKey.trim()) {
           this.saveApiKey(trimmed);
           this.testStatusText = trimmed
-            ? 'API Key 已保存，可按「测试模型连接」验证'
-            : 'API Key 已清空';
+            ? 'API Key 已保存，请下移按「测试模型连接」'
+            : '';
         } else {
           this.testStatusText = '';
         }
+        try {
+          osk.hide?.();
+        } catch {
+          // Ignore dismiss errors
+        }
+        this.cleanupOsk();
         this.renderRows();
       };
 
       if (typeof osk.addEventListener === 'function' && typeof osk.removeEventListener === 'function') {
         osk.addEventListener('input', onInput);
-        osk.addEventListener('hide', onHide);
+        osk.addEventListener('hide', finishDismiss);
+        osk.addEventListener('blur', finishDismiss);
         this.oskCleanup = () => {
           try {
             osk.removeEventListener?.('input', onInput);
-            osk.removeEventListener?.('hide', onHide);
+            osk.removeEventListener?.('hide', finishDismiss);
+            osk.removeEventListener?.('blur', finishDismiss);
           } catch {
             // Ignore cleanup errors
           }
@@ -460,11 +494,14 @@ export class TvSettingsPanel {
       } else {
         const prevOnInput = osk.oninput ?? null;
         const prevOnHide = osk.onhide ?? null;
+        const prevOnBlur = osk.onblur ?? null;
         osk.oninput = onInput;
-        osk.onhide = onHide;
+        osk.onhide = finishDismiss;
+        osk.onblur = finishDismiss;
         this.oskCleanup = () => {
           osk.oninput = prevOnInput;
           osk.onhide = prevOnHide;
+          osk.onblur = prevOnBlur;
         };
       }
 
@@ -739,7 +776,27 @@ export class TvSettingsPanel {
 
   private handleKeyDown(ev: KeyboardEvent): void {
     if (this.oskActive) {
-      return;
+      const osk = (
+        typeof window !== 'undefined'
+          ? (window as unknown as { onScreenKeyboard?: CobaltOnScreenKeyboard }).onScreenKeyboard
+          : undefined
+      );
+      if (osk?.shown === false) {
+        this.cleanupOsk();
+      } else if (isCancelBackKey(ev)) {
+        try {
+          osk?.hide?.();
+        } catch {
+          // Ignore hide error
+        }
+        this.cleanupOsk();
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.renderRows();
+        return;
+      } else {
+        return;
+      }
     }
 
     const up = isUpKey(ev);
@@ -852,16 +909,16 @@ export class TvSettingsPanel {
       dialog.style.cssText =
         `width:${tvPx(1320, s)};max-width:88%;background-color:#111827;` +
         `border:${tvPx(3, s)} solid #FFCC00;border-radius:${tvPx(22, s)};` +
-        `padding:${tvPx(28, s)} ${tvPx(38, s)};color:#F3F4F6;`;
+        `padding:${tvPx(20, s)} ${tvPx(36, s)};color:#F3F4F6;`;
 
       const title = document.createElement('div');
       title.style.cssText =
-        `font-size:${tvPx(36, s)};font-weight:700;color:#FFCC00;margin-bottom:${tvPx(8, s)};`;
+        `font-size:${tvPx(32, s)};font-weight:700;color:#FFCC00;margin-bottom:${tvPx(6, s)};`;
       title.textContent = '随声字幕 · FollowCue TV 设置';
 
       const hint = document.createElement('div');
       hint.style.cssText =
-        `font-size:${tvPx(21, s)};color:#D1D5DB;margin-bottom:${tvPx(18, s)};`;
+        `font-size:${tvPx(19, s)};color:#D1D5DB;margin-bottom:${tvPx(14, s)};`;
       hint.textContent = '遥控器 ↑/↓ 切换项目 · ←/→ 调整选项 · 确认键编辑或执行 · 返回键保存退出';
 
       const list = document.createElement('div');
@@ -884,7 +941,7 @@ export class TvSettingsPanel {
 
       const testStatus = document.createElement('div');
       testStatus.style.cssText =
-        `margin-top:${tvPx(10, s)};font-size:${tvPx(22, s)};color:#93C5FD;min-height:${tvPx(28, s)};`;
+        `margin-top:${tvPx(8, s)};font-size:${tvPx(20, s)};color:#93C5FD;min-height:${tvPx(24, s)};`;
 
       dialog.appendChild(title);
       dialog.appendChild(hint);
