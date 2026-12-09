@@ -5,7 +5,7 @@ import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
 const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
 const TV_STATUS_ID = 'followcue-tv-status-pill';
-const TV_FONT_URL = 'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@bace987caff53645f09cbfde502a33d58b06c7e7/assets-tv/SmileySans-Oblique.ttf';
+const TV_FONT_STACK = 'followcuesmiley,"PingFang SC",sans-serif';
 
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
@@ -13,7 +13,7 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;' +
+    `font-family:${TV_FONT_STACK};` +
     'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
@@ -179,15 +179,6 @@ export class TvSubtitleOverlay {
     const s = getTvUiScale();
     const scaleChanged = s !== this.lastUiScale;
 
-    if (!document.getElementById('followcue-tv-font-probe-style')) {
-      const pStyle = document.createElement('style');
-      pStyle.id = 'followcue-tv-font-probe-style';
-      pStyle.textContent =
-        `@font-face{font-family:FollowCueTvSmiley;src:url("${TV_FONT_URL}");font-weight:400;font-style:normal;}` +
-        `@font-face{font-family:FollowCueTvSmiley;src:url("${TV_FONT_URL}");font-weight:400;font-style:italic;}`;
-      (document.head || body).appendChild(pStyle);
-    }
-
     if (!document.getElementById('followcue-tv-font-probe')) {
       const box = document.createElement('div');
       box.id = 'followcue-tv-font-probe';
@@ -195,8 +186,7 @@ export class TvSubtitleOverlay {
         'position:fixed;top:8%;left:7%;z-index:2147483647;background-color:#101622;border:4px solid #FFCC00;padding:24px 32px;color:#FFCC00;font-size:56px;font-weight:400;line-height:1.35;pointer-events:none;';
       const samples = [
         ['System', 'font-family:"PingFang SC",sans-serif;font-style:normal;'],
-        ['TTF normal', 'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;font-style:normal;'],
-        ['TTF italic', 'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;font-style:italic;'],
+        ['Bundled TTF', `font-family:${TV_FONT_STACK};font-style:normal;`],
       ];
       for (const [label, css] of samples) {
         const line = document.createElement('div');
