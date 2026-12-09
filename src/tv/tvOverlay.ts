@@ -200,6 +200,28 @@ export class TvSubtitleOverlay {
         line.appendChild(sample);
         box.appendChild(line);
       }
+      const canvas = document.createElement('canvas');
+      let canvasResult = 'Canvas 2D unavailable';
+      try {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          canvas.width = 260;
+          canvas.height = 75;
+          ctx.fillStyle = '#FFCC00';
+          ctx.fillRect(4, 4, 250, 65);
+          canvasResult = 'Canvas 2D available';
+          box.appendChild(canvas);
+        }
+      } catch {
+        // The older TV engine may expose canvas without the 2D context.
+      }
+      const graphic = document.createElement('div');
+      graphic.textContent = `${canvasResult} / Image SVG: `;
+      const image = document.createElement('img');
+      image.style.cssText = 'width:180px;height:56px;';
+      image.src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 56"><path fill="#FFCC00" d="M4 4H176L145 52H4Z"/></svg>')}`;
+      graphic.appendChild(image);
+      box.appendChild(graphic);
       body.appendChild(box);
     }
 
