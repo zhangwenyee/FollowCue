@@ -2,6 +2,10 @@ import type { TvAppLanguage } from './tvStorage';
 
 const LANG_RELOAD_GUARD_KEY = 'followcue_tv_lang_reloaded';
 
+let activeWrappedStringify:
+  | (typeof JSON.stringify & { __fcLangWrapped?: boolean })
+  | null = null;
+
 export function normalizeYouTubeLanguage(raw: string): string {
   const cleaned = raw.trim().replace(/_/g, '-');
   if (!cleaned) return '';
@@ -12,6 +16,13 @@ export function normalizeYouTubeLanguage(raw: string): string {
   if (lower.startsWith('en')) return 'en';
   if (lower.startsWith('ja')) return 'ja';
   return cleaned;
+}
+
+function toSupportedAppLanguage(norm: string): TvAppLanguage | null {
+  if (norm === 'zh-CN' || norm === 'zh-TW' || norm === 'en' || norm === 'ja') {
+    return norm;
+  }
+  return null;
 }
 
 function readRawPrefCookie(cookieStr: string): string {
@@ -84,7 +95,8 @@ function buildTvLanguageUrl(lang: TvAppLanguage): string {
   if (lang === 'auto') {
     return `https://www.youtube.com/tv${currentHash}`;
   }
-  return `https://www.youtube.com/tv?hl=${encodeURIComponent(normalizeYouTubeLanguage(lang))}${currentHash}`;
+  const norm = normalizeYouTubeLanguage(lang);
+  return `https://www.youtube.com/tv?hl=${encodeURIComponent(norm)}&persist_hl=1${currentHash}`;
 }
 
 export function applyYouTubeAppLanguage(
@@ -92,6 +104,25 @@ export function applyYouTubeAppLanguage(
   reloadNow = true,
 ): void {
   writeAuthoritativePrefCookie(lang);
+
+  if (typeof window !== 'undefined' && lang !== 'auto') {
+    const norm = normalizeYouTubeLanguage(lang);
+    try {
+      const w = window as unknown as {
+        ytcfg?: {
+          data_?: { HL?: string };
+          set?: (k: string, v: unknown) => void;
+        };
+      };
+      w.ytcfg?.set?.('HL', norm);
+      if (w.ytcfg?.data_) {
+        w.ytcfg.data_.HL = norm;
+      }
+    } catch {
+      // Ignore ytcfg mutation failure
+    }
+  }
+
   if (!reloadNow || typeof window === 'undefined' || !window.location) return;
 
   const targetUrl = buildTvLanguageUrl(lang);
@@ -129,21 +160,19 @@ function readPageCurrentHl(): string {
   }
 }
 
-export function healYouTubeLanguageOnBoot(configuredLang: TvAppLanguage): void {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+export function healYouTubeLanguageOnBoot(
+  configuredLang: TvAppLanguage,
+): TvAppLanguage | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
   const detectedCookieHl = readCookieHl(document.cookie || '');
   const target =
     configuredLang !== 'auto'
       ? normalizeYouTubeLanguage(configuredLang)
       : detectedCookieHl;
-  if (!target) return;
+  if (!target) return null;
 
-  // Always promote PREF to domain=.youtube.com; path=/ and strip TizenTube's /tv shadow cookie
-  const typedTarget: TvAppLanguage =
-    target === 'zh-CN' || target === 'zh-TW' || target === 'en' || target === 'ja'
-      ? target
-      : 'auto';
-  if (typedTarget !== 'auto') {
+  const typedTarget = toSupportedAppLanguage(target);
+  if (typedTarget) {
     writeAuthoritativePrefCookie(typedTarget);
   } else {
     const cookieVal = buildPrefCookieValue(document.cookie || '', 'auto');
@@ -160,19 +189,110 @@ export function healYouTubeLanguageOnBoot(configuredLang: TvAppLanguage): void {
 
   const currentHl = readPageCurrentHl();
   if (!currentHl || currentHl.toLowerCase() === target.toLowerCase()) {
-    return;
+    return typedTarget;
   }
 
   try {
     const lastReloaded = window.sessionStorage?.getItem(LANG_RELOAD_GUARD_KEY) ?? '';
     if (lastReloaded.toLowerCase() === target.toLowerCase()) {
-      return;
+      return typedTarget;
     }
     window.sessionStorage?.setItem(LANG_RELOAD_GUARD_KEY, target);
   } catch {
-    return;
+    return typedTarget;
   }
 
   const currentHash = window.location?.hash || '';
-  window.location.href = `https://www.youtube.com/tv?hl=${encodeURIComponent(target)}${currentHash}`;
+  window.location.href = `https://www.youtube.com/tv?hl=${encodeURIComponent(target)}&persist_hl=1${currentHash}`;
+  return typedTarget;
+}
+
+export function syncYttvStringifyHooks(): void {
+  if (!activeWrappedStringify || typeof window === 'undefined') return;
+  try {
+    const yttv = (window as unknown as {
+      _yttv?: Record<
+        string,
+        { JSON?: { stringify?: typeof JSON.stringify & { __fcLangWrapped?: boolean } } }
+      >;
+    })._yttv;
+    if (yttv && typeof yttv === 'object') {
+      for (const k of Object.keys(yttv)) {
+        const scope = yttv[k];
+        if (scope?.JSON?.stringify && !scope.JSON.stringify.__fcLangWrapped) {
+          scope.JSON.stringify = activeWrappedStringify;
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Passively rewrites InnerTube request `context.client.hl` in JSON.stringify when a target
+ * YouTube TV app language is active, ensuring API browse/player/guide calls follow the chosen language.
+ */
+export function installYouTubeLanguageStringifyHook(
+  getTargetLang: () => TvAppLanguage,
+): () => void {
+  if (typeof JSON === 'undefined' || typeof JSON.stringify !== 'function') {
+    return () => {};
+  }
+
+  const origStringify = JSON.stringify;
+
+  const wrappedStringify = function (this: unknown) {
+    const args = Array.prototype.slice.call(arguments) as unknown[];
+    try {
+      const targetLang = getTargetLang();
+      if (targetLang && targetLang !== 'auto' && args.length > 0) {
+        const root = args[0];
+        if (root && typeof root === 'object' && !Array.isArray(root)) {
+          const obj = root as {
+            context?: {
+              client?: Record<string, unknown>;
+            } & Record<string, unknown>;
+          } & Record<string, unknown>;
+          if (
+            obj.context &&
+            typeof obj.context === 'object' &&
+            obj.context.client &&
+            typeof obj.context.client === 'object'
+          ) {
+            const norm = normalizeYouTubeLanguage(targetLang);
+            if (norm) {
+              args[0] = {
+                ...obj,
+                context: {
+                  ...obj.context,
+                  client: {
+                    ...obj.context.client,
+                    hl: norm,
+                  },
+                },
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Never interfere with JSON.stringify
+    }
+    return (origStringify as Function).apply(this, args);
+  } as typeof JSON.stringify & { __fcLangWrapped?: boolean };
+
+  wrappedStringify.__fcLangWrapped = true;
+  activeWrappedStringify = wrappedStringify;
+  JSON.stringify = wrappedStringify;
+  syncYttvStringifyHooks();
+
+  return () => {
+    if (activeWrappedStringify === wrappedStringify) {
+      activeWrappedStringify = null;
+    }
+    if (JSON.stringify === wrappedStringify) {
+      JSON.stringify = origStringify;
+    }
+  };
 }

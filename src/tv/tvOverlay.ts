@@ -15,8 +15,8 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    'font-family:"FollowCueSmiley","PingFang SC",sans-serif;' +
-    'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
+    'font-family:FollowCueSmiley,"PingFang SC",sans-serif;' +
+    'color:#FFCC00;font-weight:normal;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
     `-${s1} ${s1} 0 rgba(0,0,0,0.85),${s1} ${s1} 0 rgba(0,0,0,0.85);`
@@ -154,6 +154,16 @@ export class TvSubtitleOverlay {
     this.statusEl.style.display = message ? 'block' : 'none';
   }
 
+  public checkFontRuleCount(): number {
+    if (typeof document === 'undefined') return -1;
+    const styleEl = document.getElementById(TV_FONT_STYLE_ID) as HTMLStyleElement | null;
+    try {
+      return styleEl?.sheet?.cssRules?.length ?? -1;
+    } catch {
+      return -1;
+    }
+  }
+
   public destroy(): void {
     if (this.statusTimer) {
       clearTimeout(this.statusTimer);
@@ -183,8 +193,8 @@ export class TvSubtitleOverlay {
       const style = document.createElement('style');
       style.id = TV_FONT_STYLE_ID;
       style.textContent =
-        `@font-face{font-family:"FollowCueSmiley";src:url("${SMILEY_FONT_CDN}") format("woff2");font-weight:400;font-style:normal;}` +
-        `@font-face{font-family:"FollowCueSmiley";src:url("${SMILEY_FONT_CDN}") format("woff2");font-weight:700;font-style:normal;}`;
+        `@font-face{font-family:FollowCueSmiley;src:url("${SMILEY_FONT_CDN}");font-weight:normal;font-style:normal;}` +
+        `@font-face{font-family:FollowCueSmiley;src:url("${SMILEY_FONT_CDN}");font-weight:bold;font-style:normal;}`;
       (document.head || body).appendChild(style);
     }
 

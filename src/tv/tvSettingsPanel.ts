@@ -74,10 +74,10 @@ const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
 
 const APP_LANGUAGES: readonly { id: TvAppLanguage; label: string }[] = [
   { id: 'auto', label: '跟随默认' },
-  { id: 'zh-CN', label: '简体中文（按确认应用）' },
-  { id: 'zh-TW', label: '繁體中文（按确认应用）' },
-  { id: 'en', label: 'English（按确认应用）' },
-  { id: 'ja', label: '日本語（按确认应用）' },
+  { id: 'zh-CN', label: '简体中文' },
+  { id: 'zh-TW', label: '繁體中文' },
+  { id: 'en', label: 'English' },
+  { id: 'ja', label: '日本語' },
 ];
 
 const VK_LOWER_ROWS: readonly string[][] = [
@@ -180,6 +180,7 @@ export class TvSettingsPanel {
   private mountedScale = 0;
 
   private openState = false;
+  private openedAppLanguage: TvAppLanguage = 'auto';
   private focusedIndex = 0;
   private testStatusText = '';
   private upKeyTimes: number[] = [];
@@ -375,6 +376,7 @@ export class TvSettingsPanel {
   public open(): void {
     if (!this.ensureMounted()) return;
     this.openState = true;
+    this.openedAppLanguage = this.settings.appLanguage;
     this.testStatusText = '';
     if (this.rootEl) {
       this.rootEl.style.display = 'flex';
@@ -391,7 +393,11 @@ export class TvSettingsPanel {
     if (this.rootEl) {
       this.rootEl.style.display = 'none';
     }
+    const langChanged = this.settings.appLanguage !== this.openedAppLanguage;
     this.callbacks.onOpenChanged?.(false);
+    if (langChanged) {
+      this.callbacks.onApplyAppLanguage?.(this.settings.appLanguage);
+    }
   }
 
   public destroy(): void {

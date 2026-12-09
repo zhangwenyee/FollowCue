@@ -13,7 +13,11 @@ import {
   saveTvSettings,
   TvBatchCache,
 } from '../src/tv/tvStorage';
-import { buildPrefCookieValue, normalizeYouTubeLanguage } from '../src/tv/tvLanguage';
+import {
+  buildPrefCookieValue,
+  installYouTubeLanguageStringifyHook,
+  normalizeYouTubeLanguage,
+} from '../src/tv/tvLanguage';
 import { getTvUiScale, tvPx } from '../src/tv/tvScale';
 import { TvTranslator } from '../src/tv/tvTranslator';
 
@@ -262,5 +266,27 @@ describe('FollowCue TV Storage & In-Process Translator', () => {
     expect(buildPrefCookieValue('VISITOR_INFO=abc; PREF=f6=40000&hl=en&tz=Asia.Shanghai', 'zh-CN')).toBe(
       'f6=40000&tz=Asia.Shanghai&hl=zh-CN',
     );
+  });
+
+  it('rewrites InnerTube context.client.hl in JSON.stringify without mutating caller object', () => {
+    let targetLang: 'auto' | 'zh-CN' = 'zh-CN';
+    const uninstall = installYouTubeLanguageStringifyHook(() => targetLang);
+    try {
+      const payload = {
+        context: { client: { clientName: 'TVHTML5', hl: 'en' } },
+        browseId: 'FEwhat_to_watch',
+      };
+      const serialized = JSON.stringify(payload);
+      expect(JSON.parse(serialized).context.client.hl).toBe('zh-CN');
+      expect(payload.context.client.hl).toBe('en');
+
+      const plain = { hello: 'world' };
+      expect(JSON.stringify(plain)).toBe('{"hello":"world"}');
+
+      targetLang = 'auto';
+      expect(JSON.parse(JSON.stringify(payload)).context.client.hl).toBe('en');
+    } finally {
+      uninstall();
+    }
   });
 });

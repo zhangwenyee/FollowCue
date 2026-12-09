@@ -481,7 +481,7 @@ export class TvCaptionSource {
     const style = document.createElement('style');
     style.id = HIDE_NATIVE_STYLE_ID;
     style.textContent =
-      '.caption-window, .ytp-caption-window-container, ytlr-caption-window, .html5-captions-window-container { opacity: 0 !important; pointer-events: none !important; }';
+      '.caption-window, .ytp-caption-window-container, .captions-text, .caption-visual-line, .ytp-caption-segment, ytlr-caption-window, ytlr-caption-window-container, .html5-captions-window-container { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }';
     root.appendChild(style);
   }
 

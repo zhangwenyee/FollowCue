@@ -7,6 +7,8 @@ import {
 import {
   applyYouTubeAppLanguage,
   healYouTubeLanguageOnBoot,
+  installYouTubeLanguageStringifyHook,
+  syncYttvStringifyHooks,
 } from './tvLanguage';
 import { TvSubtitleOverlay } from './tvOverlay';
 import { TvSettingsPanel } from './tvSettingsPanel';
@@ -55,6 +57,7 @@ class FollowCueTvApp {
   private lastRetryAtMs = 0;
   private lastVideoNoticeKey = '';
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private uninstallLangStringify: (() => void) | null = null;
 
   constructor() {
     this.settings = loadTvSettings();
@@ -137,14 +140,26 @@ class FollowCueTvApp {
   }
 
   public start(): void {
-    healYouTubeLanguageOnBoot(this.settings.appLanguage);
+    const healedBoot = healYouTubeLanguageOnBoot(this.settings.appLanguage);
+    if (this.settings.appLanguage === 'auto' && healedBoot) {
+      this.settings = saveTvSettings({ ...this.settings, appLanguage: healedBoot });
+      this.settingsPanel.updateSettings(this.settings);
+    }
+    this.uninstallLangStringify = installYouTubeLanguageStringifyHook(
+      () => this.settings.appLanguage,
+    );
     this.captionSource.install();
     this.captionSource.setNativeCaptionsHidden(this.settings.enabled);
     this.attachPublicApi();
     this.showInitialStatus();
 
     const onDomReady = () => {
-      healYouTubeLanguageOnBoot(this.settings.appLanguage);
+      const healedReady = healYouTubeLanguageOnBoot(this.settings.appLanguage);
+      if (this.settings.appLanguage === 'auto' && healedReady) {
+        this.settings = saveTvSettings({ ...this.settings, appLanguage: healedReady });
+        this.settingsPanel.updateSettings(this.settings);
+      }
+      syncYttvStringifyHooks();
       this.overlay.ensureReady();
       this.tickWatchdog();
     };
@@ -160,6 +175,8 @@ class FollowCueTvApp {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    this.uninstallLangStringify?.();
+    this.uninstallLangStringify = null;
     this.translator.cancelActiveSession();
     this.syncController.destroy();
     this.captionSource.destroy();
@@ -244,6 +261,7 @@ class FollowCueTvApp {
   private tickWatchdog(): void {
     this.overlay.ensureReady();
     this.captionSource.syncYttvJsonHooks();
+    syncYttvStringifyHooks();
     const videoEl = document.querySelector('video');
     this.syncController.attachVideo(videoEl);
 
