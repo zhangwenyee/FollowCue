@@ -5,6 +5,7 @@ import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
 const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
 const TV_STATUS_ID = 'followcue-tv-status-pill';
+const TV_FONT_URL = 'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@bace987caff53645f09cbfde502a33d58b06c7e7/assets-tv/SmileySans-Oblique.ttf';
 
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
@@ -12,7 +13,7 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    'font-family:followcuesmiley,"FollowCueSmiley","Smiley Sans","PingFang SC",sans-serif;' +
+    'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;' +
     'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
@@ -182,9 +183,8 @@ export class TvSubtitleOverlay {
       const pStyle = document.createElement('style');
       pStyle.id = 'followcue-tv-font-probe-style';
       pStyle.textContent =
-        '@font-face{font-family:fc-loc-norm;src:local("Smiley Sans Oblique"),local("SmileySans-Oblique");font-weight:normal;font-style:normal;}' +
-        '@font-face{font-family:fc-loc-ital;src:local("Smiley Sans Oblique"),local("SmileySans-Oblique");font-weight:normal;font-style:italic;}' +
-        '@font-face{font-family:fc-rem-ital;src:url("https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2");font-weight:normal;font-style:italic;}';
+        `@font-face{font-family:FollowCueTvSmiley;src:url("${TV_FONT_URL}");font-weight:400;font-style:normal;}` +
+        `@font-face{font-family:FollowCueTvSmiley;src:url("${TV_FONT_URL}");font-weight:400;font-style:italic;}`;
       (document.head || body).appendChild(pStyle);
     }
 
@@ -192,19 +192,22 @@ export class TvSubtitleOverlay {
       const box = document.createElement('div');
       box.id = 'followcue-tv-font-probe';
       box.style.cssText =
-        'position:fixed;top:160px;left:120px;z-index:2147483647;background-color:#101622;border:4px solid #FFCC00;padding:24px 32px;color:#FFCC00;font-size:56px;line-height:1.35;pointer-events:none;';
+        'position:fixed;top:8%;left:7%;z-index:2147483647;background-color:#101622;border:4px solid #FFCC00;padding:24px 32px;color:#FFCC00;font-size:56px;font-weight:400;line-height:1.35;pointer-events:none;';
       const samples = [
-        ['1. cursive: Hello 得意黑', 'font-family:cursive;font-style:normal;'],
-        ['2. xml-norm: Hello 得意黑', 'font-family:followcuesmiley;font-style:normal;'],
-        ['3. xml-ital: Hello 得意黑', 'font-family:followcuesmiley;font-style:italic;'],
-        ['4. loc-norm: Hello 得意黑', 'font-family:fc-loc-norm;font-style:normal;'],
-        ['5. loc-ital: Hello 得意黑', 'font-family:fc-loc-ital;font-style:italic;'],
-        ['6. rem-ital: Hello 得意黑', 'font-family:fc-rem-ital;font-style:italic;'],
+        ['System', 'font-family:"PingFang SC",sans-serif;font-style:normal;'],
+        ['TTF normal', 'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;font-style:normal;'],
+        ['TTF italic', 'font-family:FollowCueTvSmiley,"PingFang SC",sans-serif;font-style:italic;'],
       ];
       for (const [label, css] of samples) {
         const line = document.createElement('div');
-        line.style.cssText = css;
-        line.textContent = label;
+        const title = document.createElement('span');
+        title.style.cssText = 'display:inline-block;width:330px;font-family:sans-serif;';
+        title.textContent = label;
+        const sample = document.createElement('span');
+        sample.style.cssText = css;
+        sample.textContent = 'Ag09! Hello 得意黑，字幕测试';
+        line.appendChild(title);
+        line.appendChild(sample);
         box.appendChild(line);
       }
       body.appendChild(box);
