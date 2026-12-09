@@ -12,6 +12,12 @@ const FONT_SIZE_BY_SCALE: Record<TvFontScale, { en: number; zh: number }> = {
   xlarge: { en: 50, zh: 56 },
 };
 
+interface PendingStatus {
+  message: string;
+  tone: 'info' | 'warning' | 'error';
+  autoHideMs?: number;
+}
+
 /**
  * 10-foot Apple TV subtitle overlay using pure createElement/textContent (zero innerHTML)
  * and FollowCue's signature #FFCC00 Smiley Sans visual style.
@@ -24,6 +30,7 @@ export class TvSubtitleOverlay {
   private zhLineEl: HTMLDivElement | null = null;
   private statusEl: HTMLDivElement | null = null;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingStatus: PendingStatus | null = null;
 
   private displayMode: TvDisplayMode = 'bilingual';
   private fontScale: TvFontScale = 'normal';
@@ -33,21 +40,31 @@ export class TvSubtitleOverlay {
   constructor(displayMode: TvDisplayMode, fontScale: TvFontScale) {
     this.displayMode = displayMode;
     this.fontScale = fontScale;
-    this.ensureMounted();
+    this.ensureReady();
+  }
+
+  public ensureReady(): boolean {
+    const mounted = this.ensureMounted();
+    if (mounted && this.pendingStatus) {
+      const pending = this.pendingStatus;
+      this.pendingStatus = null;
+      this.showStatus(pending.message, pending.tone, pending.autoHideMs);
+    }
+    return mounted;
   }
 
   public applyStyleConfig(displayMode: TvDisplayMode, fontScale: TvFontScale): void {
     const modeChanged = this.displayMode !== displayMode;
     this.displayMode = displayMode;
     this.fontScale = fontScale;
-    this.ensureMounted();
+    this.ensureReady();
     this.syncLayoutDom(modeChanged);
     this.applyTypography();
     this.refreshVisibility();
   }
 
   public renderCue(cue: SubtitleCue | null): void {
-    this.ensureMounted();
+    this.ensureReady();
     const nextEn = cue?.en?.trim() ?? '';
     const nextZh =
       this.displayMode !== 'source-only' && cue?.zhStatus === 'ready'
@@ -75,8 +92,11 @@ export class TvSubtitleOverlay {
     tone: 'info' | 'warning' | 'error' = 'info',
     autoHideMs?: number,
   ): void {
-    this.ensureMounted();
-    if (!this.statusEl) return;
+    if (!this.ensureMounted() || !this.statusEl) {
+      this.pendingStatus = { message, tone, autoHideMs };
+      return;
+    }
+    this.pendingStatus = null;
 
     if (this.statusTimer) {
       clearTimeout(this.statusTimer);
@@ -116,10 +136,10 @@ export class TvSubtitleOverlay {
     this.statusEl = null;
   }
 
-  private ensureMounted(): void {
-    if (typeof document === 'undefined') return;
-    const host = document.body || document.documentElement;
-    if (!host) return;
+  private ensureMounted(): boolean {
+    if (typeof document === 'undefined') return false;
+    const body = document.body;
+    if (!body) return false;
 
     if (!document.getElementById(TV_STYLE_ID)) {
       const style = document.createElement('style');
@@ -176,11 +196,11 @@ export class TvSubtitleOverlay {
   position: fixed;
   top: 32px;
   right: 40px;
-  max-width: 640px;
+  max-width: 660px;
   padding: 10px 18px;
   border-radius: 10px;
   background: rgba(15, 20, 30, 0.84);
-  border: 1px solid rgba(255, 204, 0, 0.45);
+  border: 1px solid rgba(255, 204, 0, 0.5);
   color: #F3F4F6;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   font-size: 20px;
@@ -196,7 +216,11 @@ export class TvSubtitleOverlay {
   color: #FECACA;
 }
 `;
-      (document.head || host).appendChild(style);
+      (document.head || body).appendChild(style);
+    }
+
+    if (this.rootEl && this.rootEl.parentNode !== body) {
+      body.appendChild(this.rootEl);
     }
 
     if (!this.rootEl || !document.getElementById(TV_ROOT_ID)) {
@@ -221,7 +245,7 @@ export class TvSubtitleOverlay {
       root.appendChild(topBox);
       root.appendChild(bottomBox);
       root.appendChild(status);
-      host.appendChild(root);
+      body.appendChild(root);
 
       this.rootEl = root;
       this.topBoxEl = topBox;
@@ -234,6 +258,8 @@ export class TvSubtitleOverlay {
       this.applyTypography();
       this.refreshVisibility();
     }
+
+    return true;
   }
 
   private syncLayoutDom(forceReparent: boolean): void {

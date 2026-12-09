@@ -18,7 +18,7 @@ async function buildTvBundle() {
       outDir,
       emptyOutDir: true,
       sourcemap: false,
-      target: 'es2020',
+      target: 'es2018',
       minify: 'esbuild',
       lib: {
         entry: resolve(rootDir, 'src/tv/index.ts'),

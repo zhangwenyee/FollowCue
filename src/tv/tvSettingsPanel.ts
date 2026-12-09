@@ -15,6 +15,8 @@ import {
 
 const PANEL_STYLE_ID = 'followcue-tv-settings-style';
 const PANEL_ROOT_ID = 'followcue-tv-settings-root';
+const TRIPLE_UP_WINDOW_MS = 2500;
+const KEY_BOUNCE_MS = 40;
 
 const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
   { id: 'bilingual', label: '底部双语（外语在上 / 中文在下）' },
@@ -39,10 +41,48 @@ function maskKey(key: string): string {
   return `${trimmed.slice(0, 4)}••••••${trimmed.slice(-4)}`;
 }
 
+function isUpKey(ev: KeyboardEvent): boolean {
+  return ev.key === 'ArrowUp' || ev.key === 'Up' || ev.keyCode === 38;
+}
+
+function isDownKey(ev: KeyboardEvent): boolean {
+  return ev.key === 'ArrowDown' || ev.key === 'Down' || ev.keyCode === 40;
+}
+
+function isLeftKey(ev: KeyboardEvent): boolean {
+  return ev.key === 'ArrowLeft' || ev.key === 'Left' || ev.keyCode === 37;
+}
+
+function isRightKey(ev: KeyboardEvent): boolean {
+  return ev.key === 'ArrowRight' || ev.key === 'Right' || ev.keyCode === 39;
+}
+
+function isEnterKey(ev: KeyboardEvent): boolean {
+  return (
+    ev.key === 'Enter' ||
+    ev.key === 'Select' ||
+    ev.key === ' ' ||
+    ev.keyCode === 13
+  );
+}
+
+function isBackKey(ev: KeyboardEvent): boolean {
+  return (
+    ev.key === 'Escape' ||
+    ev.key === 'Backspace' ||
+    ev.key === 'GoBack' ||
+    ev.key === 'BrowserBack' ||
+    ev.keyCode === 27 ||
+    ev.keyCode === 8 ||
+    ev.keyCode === 461
+  );
+}
+
 export interface TvSettingsPanelCallbacks {
   onSettingsChanged: (next: TvSettings) => void;
   onRetranslateRequested: () => void;
   onOpenChanged?: (open: boolean) => void;
+  onHint?: (message: string) => void;
 }
 
 interface PanelRowSpec {
@@ -56,7 +96,7 @@ interface PanelRowSpec {
 
 /**
  * Siri Remote friendly settings overlay for Apple TV Cobalt.
- * Triggered via triple-ArrowUp within 1.5s or `window.FollowCueTV.openSettings()`.
+ * Triggered via triple-ArrowUp within 2.5s or `window.FollowCueTV.openSettings()`.
  */
 export class TvSettingsPanel {
   private settings: TvSettings;
@@ -73,6 +113,7 @@ export class TvSettingsPanel {
   private focusedIndex = 0;
   private testStatusText = '';
   private upKeyTimes: number[] = [];
+  private lastUpTs = 0;
 
   private readonly rows: PanelRowSpec[] = [
     {
@@ -213,8 +254,8 @@ export class TvSettingsPanel {
   constructor(initialSettings: TvSettings, callbacks: TvSettingsPanelCallbacks) {
     this.settings = cloneTvSettings(initialSettings);
     this.callbacks = callbacks;
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', this.boundKeyHandler, true);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('keydown', this.boundKeyHandler, true);
     }
   }
 
@@ -228,7 +269,7 @@ export class TvSettingsPanel {
   }
 
   public open(): void {
-    this.ensureMounted();
+    if (!this.ensureMounted()) return;
     this.openState = true;
     this.testStatusText = '';
     if (this.rootEl) {
@@ -252,8 +293,8 @@ export class TvSettingsPanel {
   }
 
   public destroy(): void {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('keydown', this.boundKeyHandler, true);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('keydown', this.boundKeyHandler, true);
     }
     if (this.rootEl?.parentNode) {
       this.rootEl.parentNode.removeChild(this.rootEl);
@@ -331,14 +372,20 @@ export class TvSettingsPanel {
   }
 
   private handleKeyDown(ev: KeyboardEvent): void {
-    const isUp = ev.key === 'ArrowUp' || ev.keyCode === 38;
+    const up = isUpKey(ev);
 
     if (!this.openState) {
-      if (!isUp) return;
+      if (!up) return;
       const now = Date.now();
+      if (this.lastUpTs && now - this.lastUpTs < KEY_BOUNCE_MS) {
+        return;
+      }
+      this.lastUpTs = now;
       this.upKeyTimes.push(now);
-      this.upKeyTimes = this.upKeyTimes.filter((t) => now - t <= 1500);
-      if (this.upKeyTimes.length >= 3) {
+      this.upKeyTimes = this.upKeyTimes.filter((t) => now - t <= TRIPLE_UP_WINDOW_MS);
+      if (this.upKeyTimes.length === 2) {
+        this.callbacks.onHint?.('再按 1 次「上方向键」打开随声字幕设置');
+      } else if (this.upKeyTimes.length >= 3) {
         this.upKeyTimes = [];
         ev.preventDefault();
         ev.stopPropagation();
@@ -347,9 +394,8 @@ export class TvSettingsPanel {
       return;
     }
 
-    // When editing API Key inside the native <input>, let typing & backspace work naturally
     if (this.keyInputEl && document.activeElement === this.keyInputEl) {
-      if (ev.key === 'Enter' || ev.key === 'Escape' || ev.keyCode === 13 || ev.keyCode === 27) {
+      if (isEnterKey(ev) || ev.key === 'Escape' || ev.keyCode === 27) {
         ev.preventDefault();
         ev.stopPropagation();
         this.commitApiKeyInput();
@@ -358,17 +404,14 @@ export class TvSettingsPanel {
       return;
     }
 
-    const code = ev.keyCode;
-    const key = ev.key;
-
-    if (key === 'Escape' || key === 'Backspace' || code === 27 || code === 8) {
+    if (isBackKey(ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       this.close();
       return;
     }
 
-    if (isUp) {
+    if (up) {
       ev.preventDefault();
       ev.stopPropagation();
       this.focusedIndex = cycleIndex(this.focusedIndex, this.rows.length, -1);
@@ -376,7 +419,7 @@ export class TvSettingsPanel {
       return;
     }
 
-    if (key === 'ArrowDown' || code === 40) {
+    if (isDownKey(ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       this.focusedIndex = cycleIndex(this.focusedIndex, this.rows.length, 1);
@@ -387,11 +430,11 @@ export class TvSettingsPanel {
     const activeRow = this.rows[this.focusedIndex];
     if (!activeRow) return;
 
-    if (key === 'ArrowLeft' || code === 37 || key === 'ArrowRight' || code === 39) {
+    if (isLeftKey(ev) || isRightKey(ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       if (activeRow.onStep) {
-        const delta = key === 'ArrowLeft' || code === 37 ? -1 : 1;
+        const delta = isLeftKey(ev) ? -1 : 1;
         activeRow.onStep(this.settings, delta);
         this.callbacks.onSettingsChanged(cloneTvSettings(this.settings));
         this.renderRows();
@@ -399,7 +442,7 @@ export class TvSettingsPanel {
       return;
     }
 
-    if (key === 'Enter' || key === ' ' || code === 13) {
+    if (isEnterKey(ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       if (activeRow.onActivate) {
@@ -413,10 +456,10 @@ export class TvSettingsPanel {
     }
   }
 
-  private ensureMounted(): void {
-    if (typeof document === 'undefined') return;
-    const host = document.body || document.documentElement;
-    if (!host) return;
+  private ensureMounted(): boolean {
+    if (typeof document === 'undefined') return false;
+    const body = document.body;
+    if (!body) return false;
 
     if (!document.getElementById(PANEL_STYLE_ID)) {
       const style = document.createElement('style');
@@ -424,7 +467,10 @@ export class TvSettingsPanel {
       style.textContent = `
 #${PANEL_ROOT_ID} {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   z-index: 2147483645;
   background: rgba(6, 10, 18, 0.78);
   display: none;
@@ -456,15 +502,16 @@ export class TvSettingsPanel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 11px 16px;
+  padding: 10px 16px;
   border-radius: 10px;
   margin-bottom: 6px;
   background: rgba(255, 255, 255, 0.04);
+  border: 2px solid transparent;
   font-size: 21px;
 }
 #${PANEL_ROOT_ID} .fc-tv-row[data-focused="true"] {
   background: rgba(255, 204, 0, 0.22);
-  outline: 2px solid #FFCC00;
+  border: 2px solid #FFCC00;
 }
 #${PANEL_ROOT_ID} .fc-tv-val {
   color: #FDE68A;
@@ -489,7 +536,11 @@ export class TvSettingsPanel {
   min-height: 24px;
 }
 `;
-      (document.head || host).appendChild(style);
+      (document.head || body).appendChild(style);
+    }
+
+    if (this.rootEl && this.rootEl.parentNode !== body) {
+      body.appendChild(this.rootEl);
     }
 
     if (!this.rootEl || !document.getElementById(PANEL_ROOT_ID)) {
@@ -543,12 +594,14 @@ export class TvSettingsPanel {
       dialog.appendChild(list);
       dialog.appendChild(testStatus);
       root.appendChild(dialog);
-      host.appendChild(root);
+      body.appendChild(root);
 
       this.rootEl = root;
       this.listEl = list;
       this.testStatusEl = testStatus;
     }
+
+    return true;
   }
 
   private renderRows(): void {

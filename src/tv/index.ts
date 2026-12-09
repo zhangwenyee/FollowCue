@@ -112,6 +112,9 @@ class FollowCueTvApp {
         this.loadingSessionKey = '';
         void this.maybeStartForCurrentVideo(true);
       },
+      onHint: (msg) => {
+        this.overlay.showStatus(msg, 'info', 1800);
+      },
     });
   }
 
@@ -119,13 +122,14 @@ class FollowCueTvApp {
     this.captionSource.install();
     this.captionSource.setNativeCaptionsHidden(this.settings.enabled);
     this.attachPublicApi();
+    this.showInitialStatus();
 
-    const creds = getActiveTvCredentials(this.settings);
-    const welcome = creds.apiKey.trim()
-      ? '随声字幕已就绪 · 连按 3 次上方向键打开设置'
-      : '随声字幕已就绪 · 连按 3 次上方向键配置 API Key';
-    this.overlay.showStatus(welcome, 'info', 4500);
-
+    const onDomReady = () => {
+      this.overlay.ensureReady();
+      this.tickWatchdog();
+    };
+    window.addEventListener('DOMContentLoaded', onDomReady);
+    window.addEventListener('load', onDomReady);
     window.addEventListener('hashchange', () => this.tickWatchdog());
     this.pollTimer = setInterval(() => this.tickWatchdog(), 600);
     this.tickWatchdog();
@@ -141,6 +145,16 @@ class FollowCueTvApp {
     this.captionSource.destroy();
     this.settingsPanel.destroy();
     this.overlay.destroy();
+  }
+
+  private showInitialStatus(): void {
+    const creds = getActiveTvCredentials(this.settings);
+    if (creds.apiKey.trim()) {
+      this.overlay.showStatus('随声字幕已就绪 · 连按 3 次 ↑ 打开设置', 'info', 4500);
+    } else {
+      // Persistent subtle pill until user configures API key
+      this.overlay.showStatus('随声字幕就绪 · 连按 3 次 ↑ 打开设置', 'warning');
+    }
   }
 
   private attachPublicApi(): void {
@@ -182,6 +196,13 @@ class FollowCueTvApp {
       return;
     }
 
+    const creds = getActiveTvCredentials(this.settings);
+    if (creds.apiKey.trim()) {
+      this.overlay.showStatus('设置已保存', 'info', 1800);
+    } else {
+      this.overlay.showStatus('随声字幕就绪 · 连按 3 次 ↑ 打开设置', 'warning');
+    }
+
     const needsRestart =
       !prev.enabled ||
       prev.filterAmbientSounds !== this.settings.filterAmbientSounds ||
@@ -197,6 +218,7 @@ class FollowCueTvApp {
   }
 
   private tickWatchdog(): void {
+    this.overlay.ensureReady();
     const videoEl = document.querySelector('video');
     this.syncController.attachVideo(videoEl);
 
@@ -233,7 +255,6 @@ class FollowCueTvApp {
     const json3 = await this.captionSource.loadTrackJson3(videoId, bestTrack);
     if (this.currentVideoId !== videoId || !this.settings.enabled) return;
     if (!json3) {
-      // Allow retry on subsequent watchdog tick if timedtext pot token was not captured yet
       this.loadingSessionKey = '';
       return;
     }
@@ -254,11 +275,29 @@ class FollowCueTvApp {
   }
 }
 
+function showBootErrorBanner(err: unknown): void {
+  const show = () => {
+    if (!document.body) return;
+    const d = document.createElement('div');
+    d.style.cssText =
+      'position:fixed;top:32px;right:40px;z-index:2147483647;background:#7F1D1D;color:#FEE2E2;padding:12px 18px;border-radius:10px;font-size:20px;max-width:680px;';
+    d.textContent =
+      'FollowCue TV 启动异常: ' + (err instanceof Error ? err.message : String(err));
+    document.body.appendChild(d);
+  };
+  if (document.body) show();
+  else window.addEventListener('load', show);
+}
+
 function bootstrapFollowCueTv(): void {
   if (typeof window === 'undefined' || window.__FOLLOWCUE_TV_MOUNTED__) return;
   window.__FOLLOWCUE_TV_MOUNTED__ = true;
-  const app = new FollowCueTvApp();
-  app.start();
+  try {
+    const app = new FollowCueTvApp();
+    app.start();
+  } catch (err) {
+    showBootErrorBanner(err);
+  }
 }
 
 bootstrapFollowCueTv();
