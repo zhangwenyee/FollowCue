@@ -276,17 +276,32 @@ class FollowCueTvApp {
 }
 
 function showBootErrorBanner(err: unknown): void {
+  let shown = false;
   const show = () => {
-    if (!document.body) return;
+    if (shown || !document.body) return;
+    shown = true;
     const d = document.createElement('div');
     d.style.cssText =
-      'position:fixed;top:32px;right:40px;z-index:2147483647;background:#7F1D1D;color:#FEE2E2;padding:12px 18px;border-radius:10px;font-size:20px;max-width:680px;';
+      'position:fixed;top:32px;right:40px;z-index:2147483647;background-color:#7F1D1D;color:#FEE2E2;padding:12px 18px;border-radius:10px;font-size:20px;max-width:680px;';
     d.textContent =
       'FollowCue TV 启动异常: ' + (err instanceof Error ? err.message : String(err));
     document.body.appendChild(d);
   };
-  if (document.body) show();
-  else window.addEventListener('load', show);
+  if (document.body) {
+    show();
+    return;
+  }
+  window.addEventListener('load', show);
+  let ticks = 0;
+  const timer = setInterval(() => {
+    ticks++;
+    if (document.body) {
+      clearInterval(timer);
+      show();
+    } else if (ticks >= 30) {
+      clearInterval(timer);
+    }
+  }, 300);
 }
 
 function bootstrapFollowCueTv(): void {

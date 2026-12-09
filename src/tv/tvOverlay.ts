@@ -39,6 +39,7 @@ export class TvSubtitleOverlay {
   private statusEl: HTMLDivElement | null = null;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingStatus: PendingStatus | null = null;
+  private currentStatus: PendingStatus | null = null;
 
   private displayMode: TvDisplayMode = 'bilingual';
   private fontScale: TvFontScale = 'normal';
@@ -100,6 +101,7 @@ export class TvSubtitleOverlay {
     tone: 'info' | 'warning' | 'error' = 'info',
     autoHideMs?: number,
   ): void {
+    this.currentStatus = message ? { message, tone, autoHideMs } : null;
     if (!this.ensureMounted() || !this.statusEl) {
       this.pendingStatus = { message, tone, autoHideMs };
       return;
@@ -111,26 +113,35 @@ export class TvSubtitleOverlay {
       this.statusTimer = null;
     }
 
-    this.statusEl.textContent = message;
-    if (tone === 'warning') {
-      this.statusEl.style.borderColor = 'rgba(251,191,36,0.9)';
-      this.statusEl.style.color = '#FDE68A';
-    } else if (tone === 'error') {
-      this.statusEl.style.borderColor = 'rgba(248,113,113,0.9)';
-      this.statusEl.style.color = '#FECACA';
-    } else {
-      this.statusEl.style.borderColor = 'rgba(255,204,0,0.65)';
-      this.statusEl.style.color = '#F3F4F6';
-    }
-    this.statusEl.style.display = message ? 'block' : 'none';
+    this.applyStatusVisual(message, tone);
 
     if (autoHideMs && autoHideMs > 0) {
       this.statusTimer = setTimeout(() => {
+        this.currentStatus = null;
         if (this.statusEl) {
           this.statusEl.style.display = 'none';
         }
       }, autoHideMs);
     }
+  }
+
+  private applyStatusVisual(
+    message: string,
+    tone: 'info' | 'warning' | 'error',
+  ): void {
+    if (!this.statusEl) return;
+    this.statusEl.textContent = message;
+    if (tone === 'warning') {
+      this.statusEl.style.borderColor = '#FFCC00';
+      this.statusEl.style.color = '#FFCC00';
+    } else if (tone === 'error') {
+      this.statusEl.style.borderColor = '#F87171';
+      this.statusEl.style.color = '#FECACA';
+    } else {
+      this.statusEl.style.borderColor = '#FACC15';
+      this.statusEl.style.color = '#F3F4F6';
+    }
+    this.statusEl.style.display = message ? 'block' : 'none';
   }
 
   public destroy(): void {
@@ -188,15 +199,22 @@ export class TvSubtitleOverlay {
       body.appendChild(this.bottomBoxEl);
     }
 
+    let statusRemounted = false;
     if (!this.statusEl || !document.getElementById(TV_STATUS_ID)) {
       const status = document.createElement('div');
       status.id = TV_STATUS_ID;
       status.style.cssText =
-        "position:fixed;top:28px;left:120px;max-width:680px;padding:10px 18px;border-radius:10px;background:rgba(15,20,30,0.88);border:1px solid rgba(255,204,0,0.65);color:#F3F4F6;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:20px;line-height:1.35;z-index:2147483647;pointer-events:none;display:none;";
+        'position:fixed;top:28px;left:120px;padding:10px 18px;border-radius:10px;background-color:#101622;border:2px solid #FFCC00;color:#FFCC00;font-family:sans-serif;font-size:22px;font-weight:700;line-height:1.35;z-index:2147483647;pointer-events:none;display:none;';
       body.appendChild(status);
       this.statusEl = status;
+      statusRemounted = true;
     } else if (this.statusEl.parentNode !== body) {
       body.appendChild(this.statusEl);
+      statusRemounted = true;
+    }
+
+    if (statusRemounted && this.currentStatus && !this.pendingStatus) {
+      this.applyStatusVisual(this.currentStatus.message, this.currentStatus.tone);
     }
 
     if (!this.enLineEl) {

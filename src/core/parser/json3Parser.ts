@@ -91,7 +91,7 @@ export function splitManualSegmentBySentence(text: string): string[] {
     }
 
     const nextWord = words[i + 1];
-    if (/^["'“‘(\[]?[\p{L}\p{N}]/u.test(nextWord)) {
+    if (/^["'“‘(\[]?[0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(nextWord)) {
       parts.push(buffer);
       buffer = '';
     }
@@ -251,7 +251,7 @@ function parseManualJson3(payload: Json3Payload, filterAmbient: boolean): Atomic
     }
 
     const weights = sentences.map((s) =>
-      Math.max(1, s.replace(/[^\p{L}\p{N}]/gu, '').length),
+      Math.max(1, s.replace(/[^0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g, '').length),
     );
     const totalWeight = weights.reduce((acc, w) => acc + w, 0);
     const totalDuration = boundedEndMs - block.startMs;

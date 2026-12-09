@@ -65,7 +65,7 @@ export function buildRawFallbackCues(
       const endsWithStrongPunct = /[.?!。？！]["'”’）)\]]*$/.test(curr.text);
       const endsWithComma = /[,;:—，；：、]["'”’）)\]]*$/.test(curr.text);
       const silenceGapMs = next ? next.startMs - curr.effectiveEndMs : Infinity;
-      const nextLower = next ? next.text.toLowerCase().replace(/[^\p{L}]/gu, '') : '';
+      const nextLower = next ? next.text.toLowerCase().replace(/[^a-z\u00c0-\u024f]/g, '') : '';
 
       const shouldSplit =
         !next ||
@@ -143,7 +143,7 @@ function slicePunctuatedTextByRanges(
     while (endPos < text.length && seenAlpha < targetAlphaLen) {
       const codePoint = text.codePointAt(endPos)!;
       const ch = String.fromCodePoint(codePoint);
-      if (/[\p{L}\p{N}]/u.test(ch)) {
+      if (/[0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(ch)) {
         seenAlpha += normalizeAlphaNumeric(ch).length;
       }
       endPos += ch.length;

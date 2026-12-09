@@ -3,7 +3,7 @@ export interface ClampResult {
   clamped: boolean;
 }
 
-const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const CJK_CHAR_RE = /[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g;
 
 /**
  * Estimates a generous upper bound (in ms) for pronouncing a single word/short token
@@ -14,7 +14,7 @@ export function estimateMaxTokenSpeakMs(text: string): number {
   const cjkCount = cjkMatches ? cjkMatches.length : 0;
   const nonCjkClean = text
     .replace(CJK_CHAR_RE, '')
-    .replace(/[^\p{L}\p{N}']/gu, '');
+    .replace(/[^0-9A-Za-z'\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g, '');
 
   if (cjkCount > 0) {
     const estimatedCjk = cjkCount * 175 + nonCjkClean.length * 75 + 260;
@@ -81,7 +81,7 @@ export function clampManualBlockTail(
   const cjkCount = cjkMatches ? cjkMatches.length : 0;
   const nonCjkText = text.replace(CJK_CHAR_RE, ' ').trim();
   const nonCjkWords = nonCjkText
-    ? nonCjkText.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+    ? nonCjkText.split(/\s+/).filter((w) => /[0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(w)).length
     : 0;
 
   const maxBlockSpeakMs = Math.max(

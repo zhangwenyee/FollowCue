@@ -126,10 +126,10 @@ function pairTargetSentences(
   return null;
 }
 
-const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const CJK_CHAR_RE = /[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g;
 
 const CJK_ADJACENT_SPACE_RE =
-  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])/gu;
+  /([\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff，。？！、；：“”‘’（）【】])\s+(?=[\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff，。？！、；：“”‘’（）【】])/g;
 
 export function joinTokensNaturally(tokens: TokenIdText[]): string {
   return tokens
@@ -148,7 +148,7 @@ export function normalizeAlphaNumeric(text: string): string {
   return text
     .normalize('NFKC')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, '');
+    .replace(/[^0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g, '');
 }
 
 function measureSpokenSpan(text: string): { words: number; cjkChars: number } {
@@ -157,7 +157,7 @@ function measureSpokenSpan(text: string): { words: number; cjkChars: number } {
   const words = nonCjkText
     ? nonCjkText
         .split(/\s+/)
-        .filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+        .filter((w) => /[0-9A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(w)).length
     : 0;
   return { words, cjkChars };
 }
