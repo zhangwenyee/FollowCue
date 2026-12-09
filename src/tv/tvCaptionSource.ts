@@ -370,6 +370,7 @@ export function buildJson3TimedTextUrl(
 export interface TvCaptionSourceCallbacks {
   onContextUpdated?: (ctx: PlayerCaptionContext) => void;
   onJson3Captured?: (videoId: string, trackKey: string, payload: Json3Payload) => void;
+  onSessionParamsCaptured?: (videoId: string) => void;
 }
 
 interface CapturedJson3Entry {
@@ -390,9 +391,12 @@ export class TvCaptionSource {
   private signedUrlByTrack = new Map<string, string>();
   private capturedJson3 = new Map<string, CapturedJson3Entry>();
   private latestVideoId: string | null = null;
+  private lastFetchDebug = '';
 
   private installed = false;
   private origJsonParse: typeof JSON.parse | null = null;
+  private wrappedJsonParse: (typeof JSON.parse & { __fcWrapped?: boolean }) | null = null;
+  private origResponseJson: (() => Promise<unknown>) | null = null;
   private origFetch: typeof window.fetch | null = null;
   private origXhrOpen: typeof XMLHttpRequest.prototype.open | null = null;
 
@@ -405,6 +409,7 @@ export class TvCaptionSource {
     this.installed = true;
 
     this.installJsonParseHook();
+    this.installResponseJsonHook();
     this.installFetchHook();
     this.installXhrHook();
     this.trySeedFromGlobals();
@@ -417,6 +422,15 @@ export class TvCaptionSource {
     if (this.origJsonParse) {
       JSON.parse = this.origJsonParse;
       this.origJsonParse = null;
+    }
+    this.wrappedJsonParse = null;
+    if (
+      this.origResponseJson &&
+      typeof Response !== 'undefined' &&
+      Response.prototype
+    ) {
+      Response.prototype.json = this.origResponseJson;
+      this.origResponseJson = null;
     }
     if (this.origFetch) {
       window.fetch = this.origFetch;
@@ -431,6 +445,19 @@ export class TvCaptionSource {
 
   public getLatestVideoId(): string | null {
     return this.latestVideoId;
+  }
+
+  public hasSessionParams(videoId: string): boolean {
+    if (this.sessionParamsByVideo.has(videoId)) return true;
+    const prefix = `${videoId}|`;
+    for (const k of this.signedUrlByTrack.keys()) {
+      if (k.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  public getLastFetchDebug(): string {
+    return this.lastFetchDebug;
   }
 
   public getContext(videoId: string): PlayerCaptionContext | null {
@@ -480,7 +507,10 @@ export class TvCaptionSource {
     );
     const sessionParams = this.sessionParamsByVideo.get(videoId);
     const targetRaw = signedUrl || track.baseUrl;
-    if (!targetRaw) return null;
+    if (!targetRaw) {
+      this.lastFetchDebug = 'no_baseUrl';
+      return null;
+    }
 
     const baseJson3 = buildJson3TimedTextUrl(targetRaw, sessionParams, origin);
     const requestUrl = appendQueryParam(baseJson3, INTERNAL_FETCH_PARAM, '1', origin);
@@ -494,13 +524,17 @@ export class TvCaptionSource {
           if (text.trim()) {
             const parsed = JSON.parse(text) as Json3Payload;
             if (parsed && Array.isArray(parsed.events)) {
+              this.lastFetchDebug = `fetch_ok:${parsed.events.length}`;
               this.storeCapturedJson3(videoId, track.languageCode, track.kind, track.vssId, parsed);
               return parsed;
             }
           }
+          this.lastFetchDebug = `fetch_http_${resp.status}_empty`;
+        } else {
+          this.lastFetchDebug = `fetch_http_${resp.status}_empty`;
         }
       } catch {
-        // Fall through to 0-arg XHR fallback
+        this.lastFetchDebug = 'fetch_err';
       }
     }
 
@@ -525,6 +559,7 @@ export class TvCaptionSource {
             if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText?.trim()) {
               const parsed = JSON.parse(xhr.responseText) as Json3Payload;
               if (parsed && Array.isArray(parsed.events)) {
+                this.lastFetchDebug = `xhr_ok:${parsed.events.length}`;
                 this.storeCapturedJson3(
                   videoId,
                   track.languageCode,
@@ -536,15 +571,23 @@ export class TvCaptionSource {
                 return;
               }
             }
+            this.lastFetchDebug = `xhr_http_${xhr.status}_empty`;
           } catch {
-            // Ignore JSON parse error
+            this.lastFetchDebug = 'xhr_err';
           }
           resolve(null);
         };
-        xhr.onerror = () => resolve(null);
-        xhr.ontimeout = () => resolve(null);
+        xhr.onerror = () => {
+          this.lastFetchDebug = 'xhr_err';
+          resolve(null);
+        };
+        xhr.ontimeout = () => {
+          this.lastFetchDebug = 'xhr_err';
+          resolve(null);
+        };
         xhr.send();
       } catch {
+        this.lastFetchDebug = 'xhr_err';
         resolve(null);
       }
     });
@@ -558,14 +601,18 @@ export class TvCaptionSource {
       if (w.ytInitialPlayerResponse) {
         this.ingestPlayerResponseObject(w.ytInitialPlayerResponse);
       }
-      const moviePlayer = document.getElementById('movie_player') as {
-        getPlayerResponse?: () => unknown;
-      } | null;
-      const liveResp = moviePlayer?.getPlayerResponse?.();
-      if (liveResp) {
-        const ctx = extractPlayerCaptionContext(liveResp);
-        if (!expectedVideoId || ctx.videoId === expectedVideoId) {
-          this.ingestPlayerResponseObject(liveResp);
+      const candidates = [
+        document.getElementById('movie_player'),
+        document.querySelector('.html5-video-player'),
+      ];
+      for (const el of candidates) {
+        const playerObj = el as { getPlayerResponse?: () => unknown } | null;
+        const liveResp = playerObj?.getPlayerResponse?.();
+        if (liveResp) {
+          const ctx = extractPlayerCaptionContext(liveResp);
+          if (!expectedVideoId || ctx.videoId === expectedVideoId) {
+            this.ingestPlayerResponseObject(liveResp);
+          }
         }
       }
     } catch {
@@ -616,6 +663,7 @@ export class TvCaptionSource {
         const cleanUrl = buildJson3TimedTextUrl(absUrl, existing, origin);
         this.signedUrlByTrack.set(`${videoId}|${lang}:${kind}`, cleanUrl);
       }
+      this.callbacks.onSessionParamsCaptured?.(videoId);
     } catch {
       // Ignore malformed timedtext URL
     }
@@ -646,50 +694,100 @@ export class TvCaptionSource {
     this.callbacks.onJson3Captured?.(videoId, keyVss, payload);
   }
 
-  private installJsonParseHook(): void {
-    if (typeof JSON === 'undefined' || typeof JSON.parse !== 'function') return;
-    const origParse = JSON.parse;
-    this.origJsonParse = origParse;
-    const self = this;
+  private inspectParsedPayload(res: unknown): void {
+    if (!res || typeof res !== 'object') return;
+    const obj = res as PlayerResponseShape & { playerResponse?: PlayerResponseShape };
+    if (obj.videoDetails && obj.captions?.playerCaptionsTracklistRenderer) {
+      this.ingestPlayerResponseObject(obj);
+    }
+    if (
+      obj.playerResponse &&
+      typeof obj.playerResponse === 'object' &&
+      obj.playerResponse.videoDetails &&
+      obj.playerResponse.captions?.playerCaptionsTracklistRenderer
+    ) {
+      this.ingestPlayerResponseObject(obj.playerResponse);
+    }
+  }
 
-    const wrappedParse: typeof JSON.parse = function (this: unknown) {
-      const res = (origParse as Function).apply(
-        this,
-        arguments as unknown as unknown[],
-      );
-      try {
-        if (
-          res &&
-          typeof res === 'object' &&
-          (res as PlayerResponseShape).videoDetails &&
-          (res as PlayerResponseShape).captions?.playerCaptionsTracklistRenderer
-        ) {
-          self.ingestPlayerResponseObject(res);
-        }
-      } catch {
-        // Never interfere with JSON.parse
-      }
-      return res;
-    };
-
-    JSON.parse = wrappedParse;
-
-    // Mirror onto window._yttv sub-realms if already initialized (matching TizenTube)
+  public syncYttvJsonHooks(): void {
+    if (!this.wrappedJsonParse || typeof window === 'undefined') return;
     try {
       const yttv = (window as unknown as {
-        _yttv?: Record<string, { JSON?: { parse?: typeof JSON.parse } }>;
+        _yttv?: Record<
+          string,
+          { JSON?: { parse?: typeof JSON.parse & { __fcWrapped?: boolean } } }
+        >;
       })._yttv;
       if (yttv && typeof yttv === 'object') {
         for (const k of Object.keys(yttv)) {
           const scope = yttv[k];
-          if (scope?.JSON?.parse) {
-            scope.JSON.parse = wrappedParse;
+          if (scope?.JSON?.parse && !scope.JSON.parse.__fcWrapped) {
+            scope.JSON.parse = this.wrappedJsonParse;
           }
         }
       }
     } catch {
       // Ignore
     }
+  }
+
+  private installJsonParseHook(): void {
+    if (typeof JSON === 'undefined' || typeof JSON.parse !== 'function') return;
+    const origParse = JSON.parse;
+    this.origJsonParse = origParse;
+    const self = this;
+
+    const wrappedParse = function (this: unknown) {
+      const res = (origParse as Function).apply(
+        this,
+        arguments as unknown as unknown[],
+      );
+      try {
+        self.inspectParsedPayload(res);
+      } catch {
+        // Never interfere with JSON.parse
+      }
+      return res;
+    } as typeof JSON.parse & { __fcWrapped?: boolean };
+    wrappedParse.__fcWrapped = true;
+
+    this.wrappedJsonParse = wrappedParse;
+    JSON.parse = wrappedParse;
+    this.syncYttvJsonHooks();
+  }
+
+  private installResponseJsonHook(): void {
+    if (
+      typeof Response === 'undefined' ||
+      !Response.prototype ||
+      typeof Response.prototype.json !== 'function'
+    ) {
+      return;
+    }
+    const origJson = Response.prototype.json;
+    this.origResponseJson = origJson;
+    const self = this;
+
+    Response.prototype.json = function (this: Response) {
+      const p = (origJson as Function).apply(
+        this,
+        arguments as unknown as unknown[],
+      ) as Promise<unknown>;
+      if (p && typeof p.then === 'function') {
+        p.then(
+          (res) => {
+            try {
+              self.inspectParsedPayload(res);
+            } catch {
+              // Ignore
+            }
+          },
+          () => {},
+        );
+      }
+      return p;
+    };
   }
 
   private installFetchHook(): void {

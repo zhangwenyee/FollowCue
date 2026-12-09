@@ -114,7 +114,10 @@ export class TimelineSyncController {
       this.handler.onFrame(0, null);
       return;
     }
-    const playerEl = this.videoEl.closest('#movie_player');
+    const playerEl =
+      typeof this.videoEl.closest === 'function'
+        ? this.videoEl.closest('#movie_player')
+        : null;
     if (
       playerEl &&
       (playerEl.classList.contains('ad-showing') ||

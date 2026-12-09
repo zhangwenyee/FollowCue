@@ -48,6 +48,8 @@ class FollowCueTvApp {
   private currentTrack: CaptionTrackInfo | null = null;
   private currentCueCount = 0;
   private loadingSessionKey = '';
+  private lastRetryAtMs = 0;
+  private lastVideoNoticeKey = '';
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
@@ -96,6 +98,13 @@ class FollowCueTvApp {
       },
       onJson3Captured: (videoId) => {
         if (videoId === this.currentVideoId) {
+          void this.maybeStartForCurrentVideo();
+        }
+      },
+      onSessionParamsCaptured: (videoId) => {
+        if (!this.currentVideoId || videoId === this.currentVideoId) {
+          this.loadingSessionKey = '';
+          this.lastRetryAtMs = 0;
           void this.maybeStartForCurrentVideo();
         }
       },
@@ -219,6 +228,7 @@ class FollowCueTvApp {
 
   private tickWatchdog(): void {
     this.overlay.ensureReady();
+    this.captionSource.syncYttvJsonHooks();
     const videoEl = document.querySelector('video');
     this.syncController.attachVideo(videoEl);
 
@@ -229,11 +239,21 @@ class FollowCueTvApp {
     );
     const videoId =
       urlVideoId || (hasActiveVideo ? this.captionSource.getLatestVideoId() : null);
+
+    if (hasActiveVideo && this.settings.enabled && !videoId) {
+      if (this.lastVideoNoticeKey !== 'waiting_vid') {
+        this.lastVideoNoticeKey = 'waiting_vid';
+        this.overlay.showStatus('随声字幕：正在等待视频字幕信息…', 'info', 3000);
+      }
+    }
+
     if (videoId !== this.currentVideoId) {
       this.currentVideoId = videoId;
       this.currentTrack = null;
       this.currentCueCount = 0;
       this.loadingSessionKey = '';
+      this.lastRetryAtMs = 0;
+      this.lastVideoNoticeKey = '';
       this.translator.cancelActiveSession();
       this.syncController.clearCues();
       this.overlay.clearCue();
@@ -248,11 +268,29 @@ class FollowCueTvApp {
     if (!this.settings.enabled || !this.currentVideoId) return;
     const videoId = this.currentVideoId;
     const ctx = this.captionSource.getContext(videoId);
-    if (!ctx || ctx.tracks.length === 0) return;
+    if (!ctx) {
+      const key = `no_ctx:${videoId}`;
+      if (this.lastVideoNoticeKey !== key) {
+        this.lastVideoNoticeKey = key;
+        this.overlay.showStatus('随声字幕：正在捕获本片字幕轨…', 'info', 3500);
+      }
+      return;
+    }
+    if (ctx.tracks.length === 0) {
+      const key = `no_tracks:${videoId}`;
+      if (this.lastVideoNoticeKey !== key) {
+        this.lastVideoNoticeKey = key;
+        this.overlay.showStatus('当前视频暂无可用字幕轨', 'warning', 4000);
+      }
+      return;
+    }
 
     const bestTrack = ctx.tracks[0];
     const sessionKey = `${videoId}::${bestTrack.id}`;
     if (!bypassCache && this.loadingSessionKey === sessionKey) {
+      return;
+    }
+    if (!bypassCache && this.lastRetryAtMs > 0 && Date.now() - this.lastRetryAtMs < 4000) {
       return;
     }
     this.loadingSessionKey = sessionKey;
@@ -262,6 +300,16 @@ class FollowCueTvApp {
     if (this.currentVideoId !== videoId || !this.settings.enabled) return;
     if (!json3) {
       this.loadingSessionKey = '';
+      this.lastRetryAtMs = Date.now();
+      if (!this.captionSource.hasSessionParams(videoId)) {
+        this.overlay.showStatus('请点一下视频右下角 CC 图标以激活双语字幕', 'warning');
+      } else {
+        this.overlay.showStatus(
+          `字幕轨加载失败（${this.captionSource.getLastFetchDebug()}）`,
+          'warning',
+          5000,
+        );
+      }
       return;
     }
 
