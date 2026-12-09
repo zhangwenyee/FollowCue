@@ -178,6 +178,38 @@ export class TvSubtitleOverlay {
     const s = getTvUiScale();
     const scaleChanged = s !== this.lastUiScale;
 
+    if (!document.getElementById('followcue-tv-font-probe-style')) {
+      const pStyle = document.createElement('style');
+      pStyle.id = 'followcue-tv-font-probe-style';
+      pStyle.textContent =
+        '@font-face{font-family:fc-loc-norm;src:local("Smiley Sans Oblique"),local("SmileySans-Oblique");font-weight:normal;font-style:normal;}' +
+        '@font-face{font-family:fc-loc-ital;src:local("Smiley Sans Oblique"),local("SmileySans-Oblique");font-weight:normal;font-style:italic;}' +
+        '@font-face{font-family:fc-rem-ital;src:url("https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2");font-weight:normal;font-style:italic;}';
+      (document.head || body).appendChild(pStyle);
+    }
+
+    if (!document.getElementById('followcue-tv-font-probe')) {
+      const box = document.createElement('div');
+      box.id = 'followcue-tv-font-probe';
+      box.style.cssText =
+        'position:fixed;top:160px;left:120px;z-index:2147483647;background-color:#101622;border:4px solid #FFCC00;padding:24px 32px;color:#FFCC00;font-size:56px;line-height:1.35;pointer-events:none;';
+      const samples = [
+        ['1. cursive: Hello 得意黑', 'font-family:cursive;font-style:normal;'],
+        ['2. xml-norm: Hello 得意黑', 'font-family:followcuesmiley;font-style:normal;'],
+        ['3. xml-ital: Hello 得意黑', 'font-family:followcuesmiley;font-style:italic;'],
+        ['4. loc-norm: Hello 得意黑', 'font-family:fc-loc-norm;font-style:normal;'],
+        ['5. loc-ital: Hello 得意黑', 'font-family:fc-loc-ital;font-style:italic;'],
+        ['6. rem-ital: Hello 得意黑', 'font-family:fc-rem-ital;font-style:italic;'],
+      ];
+      for (const [label, css] of samples) {
+        const line = document.createElement('div');
+        line.style.cssText = css;
+        line.textContent = label;
+        box.appendChild(line);
+      }
+      body.appendChild(box);
+    }
+
     if (!this.topBoxEl || !document.getElementById(TV_TOP_BOX_ID)) {
       const topBox = document.createElement('div');
       topBox.id = TV_TOP_BOX_ID;
