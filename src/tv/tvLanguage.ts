@@ -1,7 +1,5 @@
 import type { TvAppLanguage } from './tvStorage';
 
-const LANG_RELOAD_GUARD_KEY = 'followcue_tv_lang_reloaded';
-
 let activeWrappedStringify:
   | (typeof JSON.stringify & { __fcLangWrapped?: boolean })
   | null = null;
@@ -89,20 +87,7 @@ function writeAuthoritativePrefCookie(lang: TvAppLanguage): void {
   }
 }
 
-function buildTvLanguageUrl(lang: TvAppLanguage): string {
-  const currentHash =
-    typeof window !== 'undefined' && window.location?.hash ? window.location.hash : '';
-  if (lang === 'auto') {
-    return `https://www.youtube.com/tv${currentHash}`;
-  }
-  const norm = normalizeYouTubeLanguage(lang);
-  return `https://www.youtube.com/tv?hl=${encodeURIComponent(norm)}&persist_hl=1${currentHash}`;
-}
-
-export function applyYouTubeAppLanguage(
-  lang: TvAppLanguage,
-  reloadNow = true,
-): void {
+export function applyYouTubeAppLanguage(lang: TvAppLanguage): void {
   writeAuthoritativePrefCookie(lang);
 
   if (typeof window !== 'undefined' && lang !== 'auto') {
@@ -121,42 +106,6 @@ export function applyYouTubeAppLanguage(
     } catch {
       // Ignore ytcfg mutation failure
     }
-  }
-
-  if (!reloadNow || typeof window === 'undefined' || !window.location) return;
-
-  const targetUrl = buildTvLanguageUrl(lang);
-  try {
-    window.sessionStorage?.setItem(
-      LANG_RELOAD_GUARD_KEY,
-      lang === 'auto' ? '' : normalizeYouTubeLanguage(lang),
-    );
-  } catch {
-    // Ignore storage restriction
-  }
-
-  if (window.location.href === targetUrl) {
-    window.location.reload();
-  } else {
-    window.location.href = targetUrl;
-  }
-}
-
-function readPageCurrentHl(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    const w = window as unknown as {
-      ytcfg?: {
-        data_?: { HL?: string };
-        get?: (key: string) => unknown;
-      };
-    };
-    const raw =
-      w.ytcfg?.data_?.HL ??
-      (typeof w.ytcfg?.get === 'function' ? w.ytcfg.get('HL') : '');
-    return typeof raw === 'string' ? normalizeYouTubeLanguage(raw) : '';
-  } catch {
-    return '';
   }
 }
 
@@ -187,23 +136,6 @@ export function healYouTubeLanguageOnBoot(
     }
   }
 
-  const currentHl = readPageCurrentHl();
-  if (!currentHl || currentHl.toLowerCase() === target.toLowerCase()) {
-    return typedTarget;
-  }
-
-  try {
-    const lastReloaded = window.sessionStorage?.getItem(LANG_RELOAD_GUARD_KEY) ?? '';
-    if (lastReloaded.toLowerCase() === target.toLowerCase()) {
-      return typedTarget;
-    }
-    window.sessionStorage?.setItem(LANG_RELOAD_GUARD_KEY, target);
-  } catch {
-    return typedTarget;
-  }
-
-  const currentHash = window.location?.hash || '';
-  window.location.href = `https://www.youtube.com/tv?hl=${encodeURIComponent(target)}&persist_hl=1${currentHash}`;
   return typedTarget;
 }
 

@@ -2,12 +2,9 @@ import type { SubtitleCue } from '../shared/types';
 import { getTvUiScale, tvPx } from './tvScale';
 import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 
-const TV_FONT_STYLE_ID = 'followcue-tv-font-style';
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
 const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
 const TV_STATUS_ID = 'followcue-tv-status-pill';
-const SMILEY_FONT_CDN =
-  'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2';
 
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
@@ -15,8 +12,8 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    'font-family:FollowCueSmiley,"PingFang SC",sans-serif;' +
-    'color:#FFCC00;font-weight:normal;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
+    'font-family:followcuesmiley,"FollowCueSmiley","Smiley Sans","PingFang SC",sans-serif;' +
+    'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
     `-${s1} ${s1} 0 rgba(0,0,0,0.85),${s1} ${s1} 0 rgba(0,0,0,0.85);`
@@ -155,13 +152,7 @@ export class TvSubtitleOverlay {
   }
 
   public checkFontRuleCount(): number {
-    if (typeof document === 'undefined') return -1;
-    const styleEl = document.getElementById(TV_FONT_STYLE_ID) as HTMLStyleElement | null;
-    try {
-      return styleEl?.sheet?.cssRules?.length ?? -1;
-    } catch {
-      return -1;
-    }
+    return 0;
   }
 
   public destroy(): void {
@@ -172,8 +163,6 @@ export class TvSubtitleOverlay {
     for (const el of [this.topBoxEl, this.bottomBoxEl, this.statusEl]) {
       if (el?.parentNode) el.parentNode.removeChild(el);
     }
-    const styleEl = document.getElementById(TV_FONT_STYLE_ID);
-    if (styleEl?.parentNode) styleEl.parentNode.removeChild(styleEl);
 
     this.topBoxEl = null;
     this.bottomBoxEl = null;
@@ -188,15 +177,6 @@ export class TvSubtitleOverlay {
     if (!body) return false;
     const s = getTvUiScale();
     const scaleChanged = s !== this.lastUiScale;
-
-    if (!document.getElementById(TV_FONT_STYLE_ID)) {
-      const style = document.createElement('style');
-      style.id = TV_FONT_STYLE_ID;
-      style.textContent =
-        `@font-face{font-family:FollowCueSmiley;src:url("${SMILEY_FONT_CDN}");font-weight:normal;font-style:normal;}` +
-        `@font-face{font-family:FollowCueSmiley;src:url("${SMILEY_FONT_CDN}");font-weight:bold;font-style:normal;}`;
-      (document.head || body).appendChild(style);
-    }
 
     if (!this.topBoxEl || !document.getElementById(TV_TOP_BOX_ID)) {
       const topBox = document.createElement('div');

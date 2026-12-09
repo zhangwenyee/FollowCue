@@ -150,7 +150,6 @@ function isCancelBackKey(ev: KeyboardEvent): boolean {
 export interface TvSettingsPanelCallbacks {
   onSettingsChanged: (next: TvSettings) => void;
   onRetranslateRequested: () => void;
-  onApplyAppLanguage?: (lang: TvAppLanguage) => void;
   onOpenChanged?: (open: boolean) => void;
   onHint?: (message: string) => void;
 }
@@ -180,7 +179,6 @@ export class TvSettingsPanel {
   private mountedScale = 0;
 
   private openState = false;
-  private openedAppLanguage: TvAppLanguage = 'auto';
   private focusedIndex = 0;
   private testStatusText = '';
   private upKeyTimes: number[] = [];
@@ -264,14 +262,10 @@ export class TvSettingsPanel {
       getValue: (s) =>
         APP_LANGUAGES.find((l) => l.id === s.appLanguage)?.label ?? s.appLanguage,
       onStep: (s, delta) => {
-        const idx = APP_LANGUAGES.findIndex((l) => l.id === s.appLanguage);
-        s.appLanguage =
-          APP_LANGUAGES[cycleIndex(Math.max(0, idx), APP_LANGUAGES.length, delta)].id;
+        this.stepAppLanguage(s, delta);
       },
       onActivate: (s) => {
-        this.testStatusText = '正在应用界面语言并刷新 YouTube…';
-        this.renderRows();
-        this.callbacks.onApplyAppLanguage?.(s.appLanguage);
+        this.stepAppLanguage(s, 1);
       },
     },
     {
@@ -376,7 +370,6 @@ export class TvSettingsPanel {
   public open(): void {
     if (!this.ensureMounted()) return;
     this.openState = true;
-    this.openedAppLanguage = this.settings.appLanguage;
     this.testStatusText = '';
     if (this.rootEl) {
       this.rootEl.style.display = 'flex';
@@ -393,11 +386,7 @@ export class TvSettingsPanel {
     if (this.rootEl) {
       this.rootEl.style.display = 'none';
     }
-    const langChanged = this.settings.appLanguage !== this.openedAppLanguage;
     this.callbacks.onOpenChanged?.(false);
-    if (langChanged) {
-      this.callbacks.onApplyAppLanguage?.(this.settings.appLanguage);
-    }
   }
 
   public destroy(): void {
@@ -764,6 +753,17 @@ export class TvSettingsPanel {
       this.vkValue += ev.key;
       this.renderVirtualKeyboard();
     }
+  }
+
+  private stepAppLanguage(s: TvSettings, delta: number): void {
+    const idx = APP_LANGUAGES.findIndex((l) => l.id === s.appLanguage);
+    const nextOption =
+      APP_LANGUAGES[cycleIndex(Math.max(0, idx), APP_LANGUAGES.length, delta)];
+    s.appLanguage = nextOption.id;
+    this.testStatusText =
+      s.appLanguage === 'auto'
+        ? '已恢复默认界面语言（切换页面或重开 App 生效）'
+        : `界面语言已设为 ${nextOption.label}（切换页面或重开 App 生效）`;
   }
 
   private stepModel(s: TvSettings, delta: number): void {

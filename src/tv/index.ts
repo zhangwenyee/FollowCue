@@ -129,10 +129,6 @@ class FollowCueTvApp {
         this.loadingSessionKey = '';
         void this.maybeStartForCurrentVideo(true);
       },
-      onApplyAppLanguage: (lang) => {
-        this.settings = saveTvSettings({ ...this.settings, appLanguage: lang });
-        applyYouTubeAppLanguage(lang, true);
-      },
       onHint: (msg) => {
         this.overlay.showStatus(msg, 'info', 1800);
       },
@@ -228,6 +224,10 @@ class FollowCueTvApp {
       this.settings.zhFontSize,
     );
     this.captionSource.setNativeCaptionsHidden(this.settings.enabled);
+
+    if (prev.appLanguage !== this.settings.appLanguage) {
+      applyYouTubeAppLanguage(this.settings.appLanguage);
+    }
 
     if (!this.settings.enabled) {
       this.translator.cancelActiveSession();
