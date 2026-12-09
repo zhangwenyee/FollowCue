@@ -15,6 +15,11 @@ interface SmileyAtlas {
   glyphs: Record<number, AtlasGlyph | undefined>;
 }
 
+interface GlyphImage {
+  element: HTMLImageElement;
+  url: string;
+}
+
 // The Apple TV Cobalt build falls back to system fonts for both bundled and web font faces.
 // These textures use the original outlines rasterized from the upstream Smiley Sans TTF.
 const ATLAS_BASE = 'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@d90f7a3111b5043f5958347568a07e402119b532/assets-tv/smiley-atlas/';
@@ -25,24 +30,23 @@ const NEEDS_NATIVE_SHAPING = /[\u0300-\u036f\u0590-\u08ff\u0900-\u0dff\u0e00-\u1
 
 export class TvSmileyAtlas {
   private data: SmileyAtlas | null = null;
-  private readonly readyPages = new Set<number>();
-  private readonly pageRequests = new Map<number, HTMLImageElement>();
-  private readonly failedPages = new Map<number, number>();
+  private readonly renderedText = new WeakMap<HTMLDivElement, string>();
   private requested = false;
 
   constructor(private readonly onReady: () => void) {}
 
   public render(element: HTMLDivElement, text: string): void {
-    if (element.getAttribute('aria-label') === text) return;
+    if (this.renderedText.get(element) === text) return;
+
+    this.renderedText.delete(element);
+    element.removeAttribute('aria-label');
+    element.removeAttribute('role');
+    element.textContent = text;
 
     if (text && !NEEDS_NATIVE_SHAPING.test(text)) {
       this.load();
-      if (this.data && this.renderGlyphs(element, text, this.data)) return;
+      if (this.data) this.renderGlyphs(element, text, this.data);
     }
-
-    element.removeAttribute('aria-label');
-    element.removeAttribute('role');
-    if (element.textContent !== text) element.textContent = text;
   }
 
   private load(): void {
@@ -56,7 +60,6 @@ export class TvSmileyAtlas {
       delete host.__followCueTvSmileyAtlasReady;
       if (script.parentNode) script.parentNode.removeChild(script);
       this.data = atlas;
-      this.loadPage(0, atlas);
       this.onReady();
     };
     script.onerror = () => {
@@ -67,36 +70,9 @@ export class TvSmileyAtlas {
     (document.head || document.documentElement).appendChild(script);
   }
 
-  private loadPage(index: number, atlas: SmileyAtlas): void {
-    if (this.readyPages.has(index) || this.pageRequests.has(index)) return;
-    if ((this.failedPages.get(index) ?? 0) > Date.now()) return;
-    const page = atlas.pages[index];
-    if (!page) return;
-    const image = document.createElement('img');
-    this.pageRequests.set(index, image);
-    image.onload = () => {
-      this.pageRequests.delete(index);
-      this.failedPages.delete(index);
-      this.readyPages.add(index);
-      this.onReady();
-    };
-    image.onerror = () => {
-      this.pageRequests.delete(index);
-      this.failedPages.set(index, Date.now() + 15_000);
-    };
-    image.src = ATLAS_BASE + page.file;
-  }
-
-  private renderGlyphs(element: HTMLDivElement, text: string, atlas: SmileyAtlas): boolean {
+  private renderGlyphs(element: HTMLDivElement, text: string, atlas: SmileyAtlas): void {
     const characters = Array.from(text.replace(/\s+/g, ' '));
-    const glyphs = characters.map((char) => atlas.glyphs[char.codePointAt(0)!]);
-    const pages = new Set<number>();
-    for (const glyph of glyphs) {
-      if (glyph && glyph[3] > 0 && glyph[4] > 0) pages.add(glyph[0]);
-    }
-    for (const page of pages) this.loadPage(page, atlas);
-    if (pages.size === 0 || Array.from(pages).some((page) => !this.readyPages.has(page))) return false;
-
+    const images: GlyphImage[] = [];
     const rendered = document.createElement('span');
     rendered.setAttribute('aria-hidden', 'true');
     let word: HTMLSpanElement | null = null;
@@ -115,8 +91,8 @@ export class TvSmileyAtlas {
         rendered.appendChild(word);
       }
 
-      const glyph = glyphs[i];
-      word.appendChild(glyph ? this.buildGlyph(glyph, atlas) : document.createTextNode(char));
+      const glyph = atlas.glyphs[char.codePointAt(0)!];
+      word.appendChild(glyph ? this.buildGlyph(glyph, atlas, images) : document.createTextNode(char));
       const next = characters[i + 1] ?? '';
       if ((EAST_ASIAN.test(char) || EAST_ASIAN.test(next)) &&
         !OPENING_PUNCTUATION.test(char) && !CLOSING_PUNCTUATION.test(next)) {
@@ -124,14 +100,42 @@ export class TvSmileyAtlas {
       }
     }
 
-    element.textContent = '';
-    element.setAttribute('role', 'img');
-    element.setAttribute('aria-label', text);
+    if (images.length === 0) return;
+
+    // The displayed images own their decoded resources. Keep the complete text visible
+    // while those same nodes load, then reveal the whole line in one update.
+    this.renderedText.set(element, text);
+    const fallback = element.firstChild!;
+    rendered.style.cssText = 'position:absolute;left:0;right:0;top:0;visibility:hidden;';
     element.appendChild(rendered);
-    return true;
+    let remaining = images.length;
+    for (const { element: image, url } of images) {
+      let settled = false;
+      const loaded = () => {
+        if (settled) return;
+        settled = true;
+        image.onload = null;
+        image.onerror = null;
+        if (rendered.parentNode !== element || --remaining !== 0) return;
+
+        element.removeChild(fallback);
+        element.setAttribute('role', 'img');
+        element.setAttribute('aria-label', text);
+        rendered.style.cssText = '';
+      };
+      image.onload = loaded;
+      image.onerror = () => {
+        settled = true;
+        image.onload = null;
+        image.onerror = null;
+        if (rendered.parentNode === element) element.removeChild(rendered);
+      };
+      image.src = url;
+      if (image.complete && image.naturalWidth > 0) loaded();
+    }
   }
 
-  private buildGlyph(glyph: AtlasGlyph, atlas: SmileyAtlas): HTMLSpanElement {
+  private buildGlyph(glyph: AtlasGlyph, atlas: SmileyAtlas, images: GlyphImage[]): HTMLSpanElement {
     const [pageIndex, x, y, width, height, offsetX, offsetY, advance] = glyph;
     const page = atlas.pages[pageIndex];
     const em = (value: number) => `${(value / atlas.units).toFixed(4)}em`;
@@ -142,9 +146,14 @@ export class TvSmileyAtlas {
       const ink = document.createElement('span');
       ink.style.cssText =
         `position:absolute;left:${em(offsetX)};top:${em(atlas.units * 0.8 - offsetY - height)};` +
-        `width:${em(width)};height:${em(height)};` +
-        `background-image:url("${ATLAS_BASE}${page.file}");background-repeat:no-repeat;` +
-        `background-size:${em(page.width)} ${em(page.height)};background-position:${em(-x)} ${em(-y)};`;
+        `width:${em(width)};height:${em(height)};overflow:hidden;`;
+      const image = document.createElement('img');
+      image.alt = '';
+      image.style.cssText =
+        `position:absolute;left:${em(-x)};top:${em(-y)};` +
+        `width:${em(page.width)};height:${em(page.height)};max-width:none;max-height:none;`;
+      ink.appendChild(image);
+      images.push({ element: image, url: ATLAS_BASE + page.file });
       pen.appendChild(ink);
     }
 

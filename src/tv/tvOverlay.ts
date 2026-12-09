@@ -13,7 +13,7 @@ function buildLineBaseCss(scale: number): string {
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    'font-family:"PingFang SC",sans-serif;' +
+    'position:relative;font-family:"PingFang SC",sans-serif;' +
     'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
