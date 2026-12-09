@@ -13,6 +13,7 @@ import {
   saveTvSettings,
   TvBatchCache,
 } from '../src/tv/tvStorage';
+import { getTvUiScale, tvPx } from '../src/tv/tvScale';
 import { TvTranslator } from '../src/tv/tvTranslator';
 
 class MemoryStorage implements Storage {
@@ -224,5 +225,12 @@ describe('FollowCue TV Storage & In-Process Translator', () => {
 
     await new Promise((r) => setTimeout(r, 20));
     expect(providerCalls).toBe(1);
+  });
+
+  it('computes viewport UI scale cleanly in Node and custom scale values', () => {
+    expect(getTvUiScale()).toBe(1);
+    expect(tvPx(24)).toBe('24px');
+    expect(tvPx(24, 2)).toBe('48px');
+    expect(tvPx(36, 1.5)).toBe('54px');
   });
 });

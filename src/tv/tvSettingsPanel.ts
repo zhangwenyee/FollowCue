@@ -5,6 +5,7 @@ import {
   RECOMMENDED_OPENAI_MODELS,
   type PromptPresetId,
 } from '../shared/defaults';
+import { getTvUiScale, tvPx } from './tvScale';
 import {
   cloneTvSettings,
   getActiveTvCredentials,
@@ -17,13 +18,43 @@ const PANEL_ROOT_ID = 'followcue-tv-settings-root';
 const TRIPLE_UP_WINDOW_MS = 2500;
 const KEY_BOUNCE_MS = 40;
 
-const ROW_BASE_CSS =
-  'display:flex;align-items:center;justify-content:space-between;padding:10px 16px;' +
-  'border-radius:10px;margin-bottom:6px;font-size:21px;';
-const ROW_NORMAL_CSS =
-  ROW_BASE_CSS + 'background:rgba(255,255,255,0.05);border:2px solid transparent;';
-const ROW_FOCUSED_CSS =
-  ROW_BASE_CSS + 'background:rgba(255,204,0,0.24);border:2px solid #FFCC00;';
+interface CobaltOnScreenKeyboard {
+  shown?: boolean;
+  data?: string;
+  keepFocus?: boolean;
+  show?: () => Promise<void> | void;
+  hide?: () => Promise<void> | void;
+  focus?: () => Promise<void> | void;
+  blur?: () => Promise<void> | void;
+  addEventListener?: (type: string, listener: (ev: { data?: string }) => void) => void;
+  removeEventListener?: (type: string, listener: (ev: { data?: string }) => void) => void;
+  oninput?: ((ev: { data?: string }) => void) | null;
+  onhide?: ((ev: unknown) => void) | null;
+}
+
+function buildRowCss(scale: number, focused: boolean): string {
+  const base =
+    `display:flex;align-items:center;justify-content:space-between;` +
+    `padding:${tvPx(10, scale)} ${tvPx(22, scale)};` +
+    `border-radius:${tvPx(12, scale)};margin-bottom:${tvPx(8, scale)};` +
+    `font-size:${tvPx(26, scale)};`;
+  const borderW = tvPx(3, scale);
+  return focused
+    ? `${base}background-color:#3B3314;border:${borderW} solid #FFCC00;color:#FFFFFF;`
+    : `${base}background-color:#1F2937;border:${borderW} solid transparent;color:#F3F4F6;`;
+}
+
+function buildKeyButtonCss(scale: number, focused: boolean, wide = false): string {
+  const base =
+    `display:inline-flex;align-items:center;justify-content:center;` +
+    `min-width:${tvPx(wide ? 120 : 54, scale)};height:${tvPx(54, scale)};` +
+    `padding:0 ${tvPx(wide ? 18 : 10, scale)};border-radius:${tvPx(10, scale)};` +
+    `font-size:${tvPx(24, scale)};font-weight:700;margin:${tvPx(4, scale)};`;
+  const borderW = tvPx(3, scale);
+  return focused
+    ? `${base}background-color:#FFCC00;border:${borderW} solid #FFFFFF;color:#111827;`
+    : `${base}background-color:#1F2937;border:${borderW} solid #374151;color:#F9FAFB;`;
+}
 
 const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
   { id: 'bilingual', label: '底部双语（外语在上 / 中文在下）' },
@@ -32,10 +63,19 @@ const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
 ];
 
 const FONT_SCALES: readonly { id: TvFontScale; label: string }[] = [
-  { id: 'normal', label: '标准 (38/42px)' },
-  { id: 'large', label: '偏大 (44/48px)' },
-  { id: 'xlarge', label: '超大 (50/56px)' },
+  { id: 'normal', label: '标准' },
+  { id: 'large', label: '偏大' },
+  { id: 'xlarge', label: '超大' },
 ];
+
+const VK_LOWER_ROWS: readonly string[][] = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '_'],
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '.', ':'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', '/', '@', '+'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm', '=', '?', '&', '!', '*'],
+];
+
+const VK_ACTION_ROW: readonly string[] = ['大小写', '退格', '清空', '完成保存', '取消'];
 
 function cycleIndex(current: number, length: number, delta: number): number {
   return (current + delta + length) % length;
@@ -85,6 +125,16 @@ function isBackKey(ev: KeyboardEvent): boolean {
   );
 }
 
+function isCancelBackKey(ev: KeyboardEvent): boolean {
+  return (
+    ev.key === 'Escape' ||
+    ev.key === 'GoBack' ||
+    ev.key === 'BrowserBack' ||
+    ev.keyCode === 27 ||
+    ev.keyCode === 461
+  );
+}
+
 export interface TvSettingsPanelCallbacks {
   onSettingsChanged: (next: TvSettings) => void;
   onRetranslateRequested: () => void;
@@ -98,11 +148,10 @@ interface PanelRowSpec {
   getValue: (s: TvSettings) => string;
   onStep?: (s: TvSettings, delta: number) => void;
   onActivate?: (s: TvSettings) => void;
-  isInputRow?: boolean;
 }
 
 /**
- * Siri Remote friendly settings overlay for Apple TV Cobalt using explicit inline styles
+ * Siri Remote friendly settings overlay for Apple TV Cobalt using 4K-scaled explicit inline styles
  * mounted directly onto document.body. Triggered via triple-ArrowUp within 2.5s.
  */
 export class TvSettingsPanel {
@@ -110,17 +159,32 @@ export class TvSettingsPanel {
   private readonly callbacks: TvSettingsPanelCallbacks;
 
   private rootEl: HTMLDivElement | null = null;
+  private dialogEl: HTMLDivElement | null = null;
   private listEl: HTMLDivElement | null = null;
   private testStatusEl: HTMLDivElement | null = null;
-  private keyInputEl: HTMLInputElement | null = null;
   private rowElements: HTMLDivElement[] = [];
   private rowValueElements: HTMLSpanElement[] = [];
+  private mountedScale = 0;
 
   private openState = false;
   private focusedIndex = 0;
   private testStatusText = '';
   private upKeyTimes: number[] = [];
   private lastUpTs = 0;
+
+  // Native Cobalt onScreenKeyboard state
+  private oskActive = false;
+  private oskCleanup: (() => void) | null = null;
+
+  // Built-in D-pad virtual keyboard fallback state
+  private vkOverlayEl: HTMLDivElement | null = null;
+  private vkPreviewEl: HTMLDivElement | null = null;
+  private vkKeyButtons: HTMLDivElement[][] = [];
+  private vkOpen = false;
+  private vkValue = '';
+  private vkUpper = false;
+  private vkRow = 0;
+  private vkCol = 0;
 
   private readonly rows: PanelRowSpec[] = [
     {
@@ -214,19 +278,9 @@ export class TvSettingsPanel {
     {
       id: 'apiKey',
       label: 'API Key',
-      isInputRow: true,
-      getValue: (s) => {
-        const key =
-          s.provider.active === 'openai'
-            ? s.provider.openai.apiKey
-            : s.provider.gemini.apiKey;
-        return maskKey(key);
-      },
+      getValue: (s) => maskKey(this.getActiveApiKey(s)),
       onActivate: () => {
-        if (this.keyInputEl) {
-          this.keyInputEl.style.display = 'block';
-          this.keyInputEl.focus();
-        }
+        this.activateApiKeyInput();
       },
     },
     {
@@ -289,10 +343,8 @@ export class TvSettingsPanel {
   public close(): void {
     if (!this.openState) return;
     this.openState = false;
-    if (this.keyInputEl) {
-      this.commitApiKeyInput();
-      this.keyInputEl.blur();
-    }
+    this.cleanupOsk();
+    this.closeVirtualKeyboard();
     if (this.rootEl) {
       this.rootEl.style.display = 'none';
     }
@@ -300,6 +352,8 @@ export class TvSettingsPanel {
   }
 
   public destroy(): void {
+    this.cleanupOsk();
+    this.closeVirtualKeyboard();
     if (typeof document !== 'undefined') {
       document.removeEventListener('keydown', this.boundKeyHandler, true);
     }
@@ -307,6 +361,330 @@ export class TvSettingsPanel {
       this.rootEl.parentNode.removeChild(this.rootEl);
     }
     this.rootEl = null;
+    this.dialogEl = null;
+  }
+
+  private getActiveApiKey(s = this.settings): string {
+    return s.provider.active === 'openai'
+      ? s.provider.openai.apiKey
+      : s.provider.gemini.apiKey;
+  }
+
+  private saveApiKey(rawVal: string): void {
+    const nextVal = rawVal.trim();
+    const target =
+      this.settings.provider.active === 'openai'
+        ? this.settings.provider.openai
+        : this.settings.provider.gemini;
+    if (target.apiKey !== nextVal) {
+      target.apiKey = nextVal;
+      this.callbacks.onSettingsChanged(cloneTvSettings(this.settings));
+    }
+    this.renderRows();
+  }
+
+  private cleanupOsk(): void {
+    if (this.oskCleanup) {
+      this.oskCleanup();
+      this.oskCleanup = null;
+    }
+    this.oskActive = false;
+  }
+
+  private activateApiKeyInput(): void {
+    const currentKey = this.getActiveApiKey();
+    const osk = (
+      typeof window !== 'undefined'
+        ? (window as unknown as { onScreenKeyboard?: CobaltOnScreenKeyboard }).onScreenKeyboard
+        : undefined
+    );
+
+    if (osk && typeof osk.show === 'function') {
+      this.cleanupOsk();
+      try {
+        osk.data = currentKey;
+      } catch {
+        // Ignore read-only data fallback
+      }
+      try {
+        osk.keepFocus = false;
+      } catch {
+        // Ignore
+      }
+
+      let didInput = false;
+      let latestValue = currentKey;
+
+      const onInput = (ev?: { data?: string }) => {
+        didInput = true;
+        const nextStr =
+          typeof ev?.data === 'string'
+            ? ev.data
+            : typeof osk.data === 'string'
+              ? osk.data
+              : latestValue;
+        latestValue = nextStr;
+        this.testStatusText = `正在输入 API Key: ${maskKey(latestValue)}`;
+        this.renderRows();
+      };
+
+      const onHide = () => {
+        this.cleanupOsk();
+        const finalCandidate =
+          typeof osk.data === 'string' && (!didInput || osk.data !== currentKey)
+            ? osk.data
+            : latestValue;
+        if (didInput || finalCandidate !== currentKey) {
+          const trimmed = finalCandidate.trim();
+          this.saveApiKey(trimmed);
+          this.testStatusText = trimmed
+            ? 'API Key 已保存，可按「测试模型连接」验证'
+            : 'API Key 已清空';
+        } else {
+          this.testStatusText = '';
+        }
+        this.renderRows();
+      };
+
+      if (typeof osk.addEventListener === 'function' && typeof osk.removeEventListener === 'function') {
+        osk.addEventListener('input', onInput);
+        osk.addEventListener('hide', onHide);
+        this.oskCleanup = () => {
+          try {
+            osk.removeEventListener?.('input', onInput);
+            osk.removeEventListener?.('hide', onHide);
+          } catch {
+            // Ignore cleanup errors
+          }
+        };
+      } else {
+        const prevOnInput = osk.oninput ?? null;
+        const prevOnHide = osk.onhide ?? null;
+        osk.oninput = onInput;
+        osk.onhide = onHide;
+        this.oskCleanup = () => {
+          osk.oninput = prevOnInput;
+          osk.onhide = prevOnHide;
+        };
+      }
+
+      this.oskActive = true;
+      this.testStatusText = '已唤起 Apple TV 键盘（可用 iPhone 快捷粘贴）';
+      this.renderRows();
+
+      try {
+        Promise.resolve(osk.show())
+          .then(() => {
+            try {
+              osk.focus?.();
+            } catch {
+              // Ignore focus errors
+            }
+          })
+          .catch(() => {
+            this.cleanupOsk();
+            this.openVirtualKeyboard(currentKey);
+          });
+      } catch {
+        this.cleanupOsk();
+        this.openVirtualKeyboard(currentKey);
+      }
+      return;
+    }
+
+    this.openVirtualKeyboard(currentKey);
+  }
+
+  private getVkRows(): string[][] {
+    const charRows = VK_LOWER_ROWS.map((row) =>
+      row.map((ch) => (this.vkUpper ? ch.toUpperCase() : ch)),
+    );
+    return [...charRows, [...VK_ACTION_ROW]];
+  }
+
+  private openVirtualKeyboard(initialValue: string): void {
+    if (!this.dialogEl) return;
+    this.vkValue = initialValue;
+    this.vkUpper = false;
+    this.vkRow = 0;
+    this.vkCol = 0;
+    this.vkOpen = true;
+    this.renderVirtualKeyboard();
+  }
+
+  private closeVirtualKeyboard(): void {
+    this.vkOpen = false;
+    if (this.vkOverlayEl?.parentNode) {
+      this.vkOverlayEl.parentNode.removeChild(this.vkOverlayEl);
+    }
+    this.vkOverlayEl = null;
+    this.vkPreviewEl = null;
+    this.vkKeyButtons = [];
+  }
+
+  private renderVirtualKeyboard(): void {
+    if (!this.dialogEl || !this.vkOpen) return;
+    const s = getTvUiScale();
+    const rows = this.getVkRows();
+
+    if (!this.vkOverlayEl) {
+      const overlay = document.createElement('div');
+      overlay.style.cssText =
+        `margin-top:${tvPx(14, s)};padding:${tvPx(18, s)} ${tvPx(22, s)};` +
+        `border-radius:${tvPx(14, s)};background-color:#0B1120;border:${tvPx(2, s)} solid #FFCC00;`;
+
+      const heading = document.createElement('div');
+      heading.style.cssText = `font-size:${tvPx(22, s)};color:#FFCC00;font-weight:700;margin-bottom:${tvPx(10, s)};`;
+      heading.textContent = '遥控器输入 API Key（支持外接键盘直接按键）';
+
+      const preview = document.createElement('div');
+      preview.style.cssText =
+        `padding:${tvPx(10, s)} ${tvPx(16, s)};margin-bottom:${tvPx(12, s)};` +
+        `border-radius:${tvPx(8, s)};background-color:#111827;border:${tvPx(1, s)} solid #4B5563;` +
+        `font-size:${tvPx(22, s)};color:#F9FAFB;word-break:break-all;min-height:${tvPx(32, s)};`;
+
+      overlay.appendChild(heading);
+      overlay.appendChild(preview);
+
+      const keyGrid = document.createElement('div');
+      this.vkKeyButtons = [];
+      for (let r = 0; r < rows.length; r++) {
+        const rowDiv = document.createElement('div');
+        rowDiv.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:center;';
+        const btnRow: HTMLDivElement[] = [];
+        const isActionRow = r === rows.length - 1;
+        for (let c = 0; c < rows[r].length; c++) {
+          const btn = document.createElement('div');
+          btn.textContent = rows[r][c];
+          btn.style.cssText = buildKeyButtonCss(s, false, isActionRow);
+          rowDiv.appendChild(btn);
+          btnRow.push(btn);
+        }
+        keyGrid.appendChild(rowDiv);
+        this.vkKeyButtons.push(btnRow);
+      }
+      overlay.appendChild(keyGrid);
+
+      if (this.listEl) {
+        this.listEl.style.display = 'none';
+      }
+      this.dialogEl.appendChild(overlay);
+      this.vkOverlayEl = overlay;
+      this.vkPreviewEl = preview;
+    }
+
+    if (this.vkPreviewEl) {
+      this.vkPreviewEl.textContent = this.vkValue || '（当前为空）';
+    }
+
+    for (let r = 0; r < rows.length; r++) {
+      const isActionRow = r === rows.length - 1;
+      for (let c = 0; c < rows[r].length; c++) {
+        const btn = this.vkKeyButtons[r]?.[c];
+        if (!btn) continue;
+        btn.textContent = rows[r][c];
+        btn.style.cssText = buildKeyButtonCss(
+          s,
+          r === this.vkRow && c === this.vkCol,
+          isActionRow,
+        );
+      }
+    }
+  }
+
+  private handleVirtualKeyboardKey(ev: KeyboardEvent): void {
+    const rows = this.getVkRows();
+
+    if (isCancelBackKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.closeVirtualKeyboard();
+      if (this.listEl) this.listEl.style.display = 'block';
+      this.renderRows();
+      return;
+    }
+
+    if (ev.key === 'Backspace' || ev.keyCode === 8) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkValue = this.vkValue.slice(0, -1);
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (isUpKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkRow = cycleIndex(this.vkRow, rows.length, -1);
+      this.vkCol = Math.min(this.vkCol, rows[this.vkRow].length - 1);
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (isDownKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkRow = cycleIndex(this.vkRow, rows.length, 1);
+      this.vkCol = Math.min(this.vkCol, rows[this.vkRow].length - 1);
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (isLeftKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkCol = cycleIndex(this.vkCol, rows[this.vkRow].length, -1);
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (isRightKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkCol = cycleIndex(this.vkCol, rows[this.vkRow].length, 1);
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (isEnterKey(ev)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const token = rows[this.vkRow]?.[this.vkCol];
+      if (!token) return;
+      if (token === '大小写') {
+        this.vkUpper = !this.vkUpper;
+      } else if (token === '退格') {
+        this.vkValue = this.vkValue.slice(0, -1);
+      } else if (token === '清空') {
+        this.vkValue = '';
+      } else if (token === '完成保存') {
+        const saved = this.vkValue.trim();
+        this.closeVirtualKeyboard();
+        if (this.listEl) this.listEl.style.display = 'block';
+        this.saveApiKey(saved);
+        this.testStatusText = saved
+          ? 'API Key 已保存，可按「测试模型连接」验证'
+          : 'API Key 已清空';
+        this.renderRows();
+        return;
+      } else if (token === '取消') {
+        this.closeVirtualKeyboard();
+        if (this.listEl) this.listEl.style.display = 'block';
+        this.renderRows();
+        return;
+      } else {
+        this.vkValue += token;
+      }
+      this.renderVirtualKeyboard();
+      return;
+    }
+
+    if (typeof ev.key === 'string' && ev.key.length === 1 && !ev.metaKey && !ev.ctrlKey) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.vkValue += ev.key;
+      this.renderVirtualKeyboard();
+    }
   }
 
   private stepModel(s: TvSettings, delta: number): void {
@@ -339,21 +717,6 @@ export class TvSettingsPanel {
     target.customPrompt = nextPreset.prompt;
   }
 
-  private commitApiKeyInput(): void {
-    if (!this.keyInputEl) return;
-    const nextVal = this.keyInputEl.value.trim();
-    const target =
-      this.settings.provider.active === 'openai'
-        ? this.settings.provider.openai
-        : this.settings.provider.gemini;
-    if (target.apiKey !== nextVal) {
-      target.apiKey = nextVal;
-      this.callbacks.onSettingsChanged(cloneTvSettings(this.settings));
-    }
-    this.keyInputEl.style.display = 'none';
-    this.renderRows();
-  }
-
   private async runConnectionTest(): Promise<void> {
     const creds = getActiveTvCredentials(this.settings);
     if (!creds.apiKey.trim()) {
@@ -375,6 +738,10 @@ export class TvSettingsPanel {
   }
 
   private handleKeyDown(ev: KeyboardEvent): void {
+    if (this.oskActive) {
+      return;
+    }
+
     const up = isUpKey(ev);
 
     if (!this.openState) {
@@ -397,13 +764,8 @@ export class TvSettingsPanel {
       return;
     }
 
-    if (this.keyInputEl && document.activeElement === this.keyInputEl) {
-      if (isEnterKey(ev) || ev.key === 'Escape' || ev.keyCode === 27) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        this.commitApiKeyInput();
-        this.keyInputEl.blur();
-      }
+    if (this.vkOpen) {
+      this.handleVirtualKeyboardKey(ev);
       return;
     }
 
@@ -464,6 +826,18 @@ export class TvSettingsPanel {
     const body = document.body;
     if (!body) return false;
 
+    const s = getTvUiScale();
+    if (this.rootEl && s !== this.mountedScale) {
+      if (this.rootEl.parentNode) {
+        this.rootEl.parentNode.removeChild(this.rootEl);
+      }
+      this.rootEl = null;
+      this.dialogEl = null;
+      this.listEl = null;
+      this.testStatusEl = null;
+      this.closeVirtualKeyboard();
+    }
+
     if (this.rootEl && this.rootEl.parentNode !== body) {
       body.appendChild(this.rootEl);
     }
@@ -476,14 +850,18 @@ export class TvSettingsPanel {
 
       const dialog = document.createElement('div');
       dialog.style.cssText =
-        'width:920px;max-width:90%;background:rgba(18,24,36,0.96);border:2px solid rgba(255,204,0,0.65);border-radius:18px;padding:26px 30px;color:#F3F4F6;';
+        `width:${tvPx(1320, s)};max-width:88%;background-color:#111827;` +
+        `border:${tvPx(3, s)} solid #FFCC00;border-radius:${tvPx(22, s)};` +
+        `padding:${tvPx(28, s)} ${tvPx(38, s)};color:#F3F4F6;`;
 
       const title = document.createElement('div');
-      title.style.cssText = 'font-size:30px;font-weight:700;color:#FFCC00;margin-bottom:6px;';
+      title.style.cssText =
+        `font-size:${tvPx(36, s)};font-weight:700;color:#FFCC00;margin-bottom:${tvPx(8, s)};`;
       title.textContent = '随声字幕 · FollowCue TV 设置';
 
       const hint = document.createElement('div');
-      hint.style.cssText = 'font-size:18px;color:#9CA3AF;margin-bottom:18px;';
+      hint.style.cssText =
+        `font-size:${tvPx(21, s)};color:#D1D5DB;margin-bottom:${tvPx(18, s)};`;
       hint.textContent = '遥控器 ↑/↓ 切换项目 · ←/→ 调整选项 · 确认键编辑或执行 · 返回键保存退出';
 
       const list = document.createElement('div');
@@ -492,31 +870,21 @@ export class TvSettingsPanel {
 
       for (const spec of this.rows) {
         const row = document.createElement('div');
-        row.style.cssText = ROW_NORMAL_CSS;
+        row.style.cssText = buildRowCss(s, false);
         const labelSpan = document.createElement('span');
         labelSpan.textContent = spec.label;
         const valSpan = document.createElement('span');
-        valSpan.style.cssText = 'color:#FDE68A;font-weight:600;';
+        valSpan.style.cssText = 'color:#FFCC00;font-weight:700;';
         row.appendChild(labelSpan);
         row.appendChild(valSpan);
         list.appendChild(row);
         this.rowElements.push(row);
         this.rowValueElements.push(valSpan);
-
-        if (spec.isInputRow) {
-          const input = document.createElement('input');
-          input.type = 'text';
-          input.style.cssText =
-            'width:100%;margin:8px 0 10px 0;padding:10px 14px;font-size:20px;border-radius:8px;border:1px solid #FFCC00;background:#0B101B;color:#FFF;display:none;box-sizing:border-box;';
-          input.placeholder = '输入 API Key 后按确认保存';
-          input.addEventListener('blur', () => this.commitApiKeyInput());
-          list.appendChild(input);
-          this.keyInputEl = input;
-        }
       }
 
       const testStatus = document.createElement('div');
-      testStatus.style.cssText = 'margin-top:8px;font-size:19px;color:#93C5FD;min-height:24px;';
+      testStatus.style.cssText =
+        `margin-top:${tvPx(10, s)};font-size:${tvPx(22, s)};color:#93C5FD;min-height:${tvPx(28, s)};`;
 
       dialog.appendChild(title);
       dialog.appendChild(hint);
@@ -526,8 +894,10 @@ export class TvSettingsPanel {
       body.appendChild(root);
 
       this.rootEl = root;
+      this.dialogEl = dialog;
       this.listEl = list;
       this.testStatusEl = testStatus;
+      this.mountedScale = s;
     }
 
     return true;
@@ -535,22 +905,14 @@ export class TvSettingsPanel {
 
   private renderRows(): void {
     if (!this.listEl) return;
+    const s = this.mountedScale || getTvUiScale();
     for (let i = 0; i < this.rows.length; i++) {
       const spec = this.rows[i];
       const rowEl = this.rowElements[i];
       const valEl = this.rowValueElements[i];
       if (!rowEl || !valEl) continue;
-      rowEl.style.cssText = i === this.focusedIndex ? ROW_FOCUSED_CSS : ROW_NORMAL_CSS;
+      rowEl.style.cssText = buildRowCss(s, i === this.focusedIndex);
       valEl.textContent = spec.getValue(this.settings);
-    }
-    if (this.keyInputEl) {
-      const activeKey =
-        this.settings.provider.active === 'openai'
-          ? this.settings.provider.openai.apiKey
-          : this.settings.provider.gemini.apiKey;
-      if (document.activeElement !== this.keyInputEl) {
-        this.keyInputEl.value = activeKey;
-      }
     }
     if (this.testStatusEl) {
       this.testStatusEl.textContent = this.testStatusText;

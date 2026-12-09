@@ -1,4 +1,5 @@
 import type { SubtitleCue } from '../shared/types';
+import { getTvUiScale, tvPx } from './tvScale';
 import type { TvDisplayMode, TvFontScale } from './tvStorage';
 
 const TV_FONT_STYLE_ID = 'followcue-tv-font-style';
@@ -9,17 +10,24 @@ const SMILEY_FONT_CDN =
   'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2';
 
 const FONT_SIZE_BY_SCALE: Record<TvFontScale, { en: number; zh: number }> = {
-  normal: { en: 38, zh: 42 },
-  large: { en: 44, zh: 48 },
-  xlarge: { en: 50, zh: 56 },
+  normal: { en: 38, zh: 44 },
+  large: { en: 46, zh: 54 },
+  xlarge: { en: 54, zh: 64 },
 };
 
-const LINE_BASE_CSS =
-  "font-family:'FollowCueSmiley',-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;" +
-  'color:#FFCC00;font-weight:700;line-height:1.28;letter-spacing:0.3px;' +
-  'text-shadow:0 2px 6px rgba(0,0,0,0.96),0 0 3px rgba(0,0,0,0.96),' +
-  '-1px -1px 0 rgba(0,0,0,0.85),1px -1px 0 rgba(0,0,0,0.85),' +
-  '-1px 1px 0 rgba(0,0,0,0.85),1px 1px 0 rgba(0,0,0,0.85);';
+function buildLineBaseCss(scale: number): string {
+  const s2 = tvPx(2, scale);
+  const s6 = tvPx(6, scale);
+  const s3 = tvPx(3, scale);
+  const s1 = tvPx(1, scale);
+  return (
+    "font-family:'FollowCueSmiley',-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;" +
+    'color:#FFCC00;font-weight:700;line-height:1.28;letter-spacing:0.3px;' +
+    `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
+    `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
+    `-${s1} ${s1} 0 rgba(0,0,0,0.85),${s1} ${s1} 0 rgba(0,0,0,0.85);`
+  );
+}
 
 interface PendingStatus {
   message: string;
@@ -43,6 +51,7 @@ export class TvSubtitleOverlay {
 
   private displayMode: TvDisplayMode = 'bilingual';
   private fontScale: TvFontScale = 'normal';
+  private lastUiScale = 0;
   private lastEn = '';
   private lastZh = '';
 
@@ -166,6 +175,8 @@ export class TvSubtitleOverlay {
     if (typeof document === 'undefined') return false;
     const body = document.body;
     if (!body) return false;
+    const s = getTvUiScale();
+    const scaleChanged = s !== this.lastUiScale;
 
     if (!document.getElementById(TV_FONT_STYLE_ID)) {
       const style = document.createElement('style');
@@ -181,22 +192,24 @@ export class TvSubtitleOverlay {
       const topBox = document.createElement('div');
       topBox.id = TV_TOP_BOX_ID;
       topBox.style.cssText =
-        'position:fixed;left:8%;right:8%;top:44px;text-align:center;pointer-events:none;z-index:2147483647;display:none;';
+        `position:fixed;left:8%;right:8%;top:${tvPx(48, s)};text-align:center;pointer-events:none;z-index:2147483647;display:none;`;
       body.appendChild(topBox);
       this.topBoxEl = topBox;
-    } else if (this.topBoxEl.parentNode !== body) {
-      body.appendChild(this.topBoxEl);
+    } else {
+      if (this.topBoxEl.parentNode !== body) body.appendChild(this.topBoxEl);
+      if (scaleChanged) this.topBoxEl.style.top = tvPx(48, s);
     }
 
     if (!this.bottomBoxEl || !document.getElementById(TV_BOTTOM_BOX_ID)) {
       const bottomBox = document.createElement('div');
       bottomBox.id = TV_BOTTOM_BOX_ID;
       bottomBox.style.cssText =
-        'position:fixed;left:8%;right:8%;bottom:52px;text-align:center;pointer-events:none;z-index:2147483647;display:none;';
+        `position:fixed;left:8%;right:8%;bottom:${tvPx(56, s)};text-align:center;pointer-events:none;z-index:2147483647;display:none;`;
       body.appendChild(bottomBox);
       this.bottomBoxEl = bottomBox;
-    } else if (this.bottomBoxEl.parentNode !== body) {
-      body.appendChild(this.bottomBoxEl);
+    } else {
+      if (this.bottomBoxEl.parentNode !== body) body.appendChild(this.bottomBoxEl);
+      if (scaleChanged) this.bottomBoxEl.style.bottom = tvPx(56, s);
     }
 
     let statusRemounted = false;
@@ -204,13 +217,23 @@ export class TvSubtitleOverlay {
       const status = document.createElement('div');
       status.id = TV_STATUS_ID;
       status.style.cssText =
-        'position:fixed;top:28px;left:120px;padding:10px 18px;border-radius:10px;background-color:#101622;border:2px solid #FFCC00;color:#FFCC00;font-family:sans-serif;font-size:22px;font-weight:700;line-height:1.35;z-index:2147483647;pointer-events:none;display:none;';
+        `position:fixed;top:${tvPx(32, s)};left:${tvPx(130, s)};padding:${tvPx(12, s)} ${tvPx(22, s)};border-radius:${tvPx(12, s)};background-color:#101622;border:${tvPx(2, s)} solid #FFCC00;color:#FFCC00;font-family:sans-serif;font-size:${tvPx(24, s)};font-weight:700;line-height:1.35;z-index:2147483647;pointer-events:none;display:none;`;
       body.appendChild(status);
       this.statusEl = status;
       statusRemounted = true;
-    } else if (this.statusEl.parentNode !== body) {
-      body.appendChild(this.statusEl);
-      statusRemounted = true;
+    } else {
+      if (this.statusEl.parentNode !== body) {
+        body.appendChild(this.statusEl);
+        statusRemounted = true;
+      }
+      if (scaleChanged) {
+        this.statusEl.style.top = tvPx(32, s);
+        this.statusEl.style.left = tvPx(130, s);
+        this.statusEl.style.padding = `${tvPx(12, s)} ${tvPx(22, s)}`;
+        this.statusEl.style.borderRadius = tvPx(12, s);
+        this.statusEl.style.borderWidth = tvPx(2, s);
+        this.statusEl.style.fontSize = tvPx(24, s);
+      }
     }
 
     if (statusRemounted && this.currentStatus && !this.pendingStatus) {
@@ -219,15 +242,25 @@ export class TvSubtitleOverlay {
 
     if (!this.enLineEl) {
       const enLine = document.createElement('div');
-      enLine.style.cssText = LINE_BASE_CSS + 'margin-bottom:6px;';
+      enLine.style.cssText = buildLineBaseCss(s) + `margin-bottom:${tvPx(8, s)};`;
       this.enLineEl = enLine;
-    }
-    if (!this.zhLineEl) {
-      const zhLine = document.createElement('div');
-      zhLine.style.cssText = LINE_BASE_CSS;
-      this.zhLineEl = zhLine;
+    } else if (scaleChanged) {
+      const disp = this.enLineEl.style.display;
+      this.enLineEl.style.cssText = buildLineBaseCss(s) + `margin-bottom:${tvPx(8, s)};`;
+      if (disp) this.enLineEl.style.display = disp;
     }
 
+    if (!this.zhLineEl) {
+      const zhLine = document.createElement('div');
+      zhLine.style.cssText = buildLineBaseCss(s);
+      this.zhLineEl = zhLine;
+    } else if (scaleChanged) {
+      const disp = this.zhLineEl.style.display;
+      this.zhLineEl.style.cssText = buildLineBaseCss(s);
+      if (disp) this.zhLineEl.style.display = disp;
+    }
+
+    this.lastUiScale = s;
     this.syncLayoutDom(false);
     this.applyTypography();
     this.refreshVisibility();
@@ -250,12 +283,13 @@ export class TvSubtitleOverlay {
   }
 
   private applyTypography(): void {
+    const s = getTvUiScale();
     const sizes = FONT_SIZE_BY_SCALE[this.fontScale];
     if (this.enLineEl) {
-      this.enLineEl.style.fontSize = `${sizes.en}px`;
+      this.enLineEl.style.fontSize = tvPx(sizes.en, s);
     }
     if (this.zhLineEl) {
-      this.zhLineEl.style.fontSize = `${sizes.zh}px`;
+      this.zhLineEl.style.fontSize = tvPx(sizes.zh, s);
     }
   }
 
