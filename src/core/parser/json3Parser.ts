@@ -56,8 +56,11 @@ export function splitManualSegmentBySentence(text: string): string[] {
   if (!normalized) return [];
 
   // First split at full-width CJK strong sentence terminators (。？！) even when unspaced
-  const cjkBlocks = normalized
-    .split(/(?<=[。？！]["'”’）\]]*)\s*(?=[^\s。？！"'”’）\]])/u)
+  const cjkBlocks = (
+    normalized.match(
+      /[^。？！]+(?:[。？！]+["'”’）\]]*)?|[。？！]+["'”’）\]]*/gu,
+    ) ?? []
+  )
     .map((s) => s.trim())
     .filter(Boolean);
 

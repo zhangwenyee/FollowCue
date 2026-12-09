@@ -129,13 +129,13 @@ function pairTargetSentences(
 const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 
 const CJK_ADJACENT_SPACE_RE =
-  /(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])/gu;
+  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。？！、；：“”‘’（）【】])/gu;
 
 export function joinTokensNaturally(tokens: TokenIdText[]): string {
   return tokens
     .map((t) => t.text)
     .join(' ')
-    .replace(CJK_ADJACENT_SPACE_RE, '')
+    .replace(CJK_ADJACENT_SPACE_RE, '$1')
     .replace(/\s+([,.?!;:，。？！；：、]+)/g, '$1')
     .trim();
 }

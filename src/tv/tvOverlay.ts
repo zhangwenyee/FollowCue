@@ -1,8 +1,10 @@
 import type { SubtitleCue } from '../shared/types';
 import type { TvDisplayMode, TvFontScale } from './tvStorage';
 
-const TV_STYLE_ID = 'followcue-tv-overlay-style';
-const TV_ROOT_ID = 'followcue-tv-overlay-root';
+const TV_FONT_STYLE_ID = 'followcue-tv-font-style';
+const TV_TOP_BOX_ID = 'followcue-tv-top-box';
+const TV_BOTTOM_BOX_ID = 'followcue-tv-bottom-box';
+const TV_STATUS_ID = 'followcue-tv-status-pill';
 const SMILEY_FONT_CDN =
   'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2';
 
@@ -12,6 +14,13 @@ const FONT_SIZE_BY_SCALE: Record<TvFontScale, { en: number; zh: number }> = {
   xlarge: { en: 50, zh: 56 },
 };
 
+const LINE_BASE_CSS =
+  "font-family:'FollowCueSmiley',-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;" +
+  'color:#FFCC00;font-weight:700;line-height:1.28;letter-spacing:0.3px;' +
+  'text-shadow:0 2px 6px rgba(0,0,0,0.96),0 0 3px rgba(0,0,0,0.96),' +
+  '-1px -1px 0 rgba(0,0,0,0.85),1px -1px 0 rgba(0,0,0,0.85),' +
+  '-1px 1px 0 rgba(0,0,0,0.85),1px 1px 0 rgba(0,0,0,0.85);';
+
 interface PendingStatus {
   message: string;
   tone: 'info' | 'warning' | 'error';
@@ -19,11 +28,10 @@ interface PendingStatus {
 }
 
 /**
- * 10-foot Apple TV subtitle overlay using pure createElement/textContent (zero innerHTML)
- * and FollowCue's signature #FFCC00 Smiley Sans visual style.
+ * 10-foot Apple TV subtitle overlay mounted directly into document.body with explicit
+ * inline styles (zero innerHTML, zero nested fixed containers, Cobalt CSS safe).
  */
 export class TvSubtitleOverlay {
-  private rootEl: HTMLDivElement | null = null;
   private topBoxEl: HTMLDivElement | null = null;
   private bottomBoxEl: HTMLDivElement | null = null;
   private enLineEl: HTMLDivElement | null = null;
@@ -104,7 +112,16 @@ export class TvSubtitleOverlay {
     }
 
     this.statusEl.textContent = message;
-    this.statusEl.setAttribute('data-tone', tone);
+    if (tone === 'warning') {
+      this.statusEl.style.borderColor = 'rgba(251,191,36,0.9)';
+      this.statusEl.style.color = '#FDE68A';
+    } else if (tone === 'error') {
+      this.statusEl.style.borderColor = 'rgba(248,113,113,0.9)';
+      this.statusEl.style.color = '#FECACA';
+    } else {
+      this.statusEl.style.borderColor = 'rgba(255,204,0,0.65)';
+      this.statusEl.style.color = '#F3F4F6';
+    }
     this.statusEl.style.display = message ? 'block' : 'none';
 
     if (autoHideMs && autoHideMs > 0) {
@@ -121,14 +138,12 @@ export class TvSubtitleOverlay {
       clearTimeout(this.statusTimer);
       this.statusTimer = null;
     }
-    if (this.rootEl?.parentNode) {
-      this.rootEl.parentNode.removeChild(this.rootEl);
+    for (const el of [this.topBoxEl, this.bottomBoxEl, this.statusEl]) {
+      if (el?.parentNode) el.parentNode.removeChild(el);
     }
-    const styleEl = document.getElementById(TV_STYLE_ID);
-    if (styleEl?.parentNode) {
-      styleEl.parentNode.removeChild(styleEl);
-    }
-    this.rootEl = null;
+    const styleEl = document.getElementById(TV_FONT_STYLE_ID);
+    if (styleEl?.parentNode) styleEl.parentNode.removeChild(styleEl);
+
     this.topBoxEl = null;
     this.bottomBoxEl = null;
     this.enLineEl = null;
@@ -141,124 +156,63 @@ export class TvSubtitleOverlay {
     const body = document.body;
     if (!body) return false;
 
-    if (!document.getElementById(TV_STYLE_ID)) {
+    if (!document.getElementById(TV_FONT_STYLE_ID)) {
       const style = document.createElement('style');
-      style.id = TV_STYLE_ID;
-      style.textContent = `
-@font-face {
-  font-family: 'FollowCueSmiley';
-  src: url('${SMILEY_FONT_CDN}') format('woff2');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
-#${TV_ROOT_ID} {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2147483640;
-}
-#${TV_ROOT_ID} .fc-tv-box {
-  position: fixed;
-  left: 8%;
-  right: 8%;
-  text-align: center;
-  pointer-events: none;
-  display: none;
-}
-#${TV_ROOT_ID} .fc-tv-box-top {
-  top: 44px;
-}
-#${TV_ROOT_ID} .fc-tv-box-bottom {
-  bottom: 52px;
-}
-#${TV_ROOT_ID} .fc-tv-line {
-  font-family: 'FollowCueSmiley', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-  color: #FFCC00;
-  font-weight: 700;
-  line-height: 1.28;
-  letter-spacing: 0.3px;
-  text-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.96),
-    0 0 3px rgba(0, 0, 0, 0.96),
-    -1px -1px 0 rgba(0, 0, 0, 0.85),
-    1px -1px 0 rgba(0, 0, 0, 0.85),
-    -1px 1px 0 rgba(0, 0, 0, 0.85),
-    1px 1px 0 rgba(0, 0, 0, 0.85);
-}
-#${TV_ROOT_ID} .fc-tv-en {
-  margin-bottom: 6px;
-}
-#${TV_ROOT_ID} .fc-tv-status {
-  position: fixed;
-  top: 32px;
-  right: 40px;
-  max-width: 660px;
-  padding: 10px 18px;
-  border-radius: 10px;
-  background: rgba(15, 20, 30, 0.84);
-  border: 1px solid rgba(255, 204, 0, 0.5);
-  color: #F3F4F6;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-  font-size: 20px;
-  line-height: 1.35;
-  display: none;
-}
-#${TV_ROOT_ID} .fc-tv-status[data-tone="warning"] {
-  border-color: rgba(251, 191, 36, 0.85);
-  color: #FDE68A;
-}
-#${TV_ROOT_ID} .fc-tv-status[data-tone="error"] {
-  border-color: rgba(248, 113, 113, 0.85);
-  color: #FECACA;
-}
-`;
+      style.id = TV_FONT_STYLE_ID;
+      style.textContent =
+        "@font-face{font-family:'FollowCueSmiley';src:url('" +
+        SMILEY_FONT_CDN +
+        "') format('woff2');font-weight:normal;font-style:normal;font-display:swap;}";
       (document.head || body).appendChild(style);
     }
 
-    if (this.rootEl && this.rootEl.parentNode !== body) {
-      body.appendChild(this.rootEl);
-    }
-
-    if (!this.rootEl || !document.getElementById(TV_ROOT_ID)) {
-      const root = document.createElement('div');
-      root.id = TV_ROOT_ID;
-
+    if (!this.topBoxEl || !document.getElementById(TV_TOP_BOX_ID)) {
       const topBox = document.createElement('div');
-      topBox.className = 'fc-tv-box fc-tv-box-top';
-
-      const bottomBox = document.createElement('div');
-      bottomBox.className = 'fc-tv-box fc-tv-box-bottom';
-
-      const enLine = document.createElement('div');
-      enLine.className = 'fc-tv-line fc-tv-en';
-
-      const zhLine = document.createElement('div');
-      zhLine.className = 'fc-tv-line fc-tv-zh';
-
-      const status = document.createElement('div');
-      status.className = 'fc-tv-status';
-
-      root.appendChild(topBox);
-      root.appendChild(bottomBox);
-      root.appendChild(status);
-      body.appendChild(root);
-
-      this.rootEl = root;
+      topBox.id = TV_TOP_BOX_ID;
+      topBox.style.cssText =
+        'position:fixed;left:8%;right:8%;top:44px;text-align:center;pointer-events:none;z-index:2147483647;display:none;';
+      body.appendChild(topBox);
       this.topBoxEl = topBox;
-      this.bottomBoxEl = bottomBox;
-      this.enLineEl = enLine;
-      this.zhLineEl = zhLine;
-      this.statusEl = status;
-
-      this.syncLayoutDom(true);
-      this.applyTypography();
-      this.refreshVisibility();
+    } else if (this.topBoxEl.parentNode !== body) {
+      body.appendChild(this.topBoxEl);
     }
 
+    if (!this.bottomBoxEl || !document.getElementById(TV_BOTTOM_BOX_ID)) {
+      const bottomBox = document.createElement('div');
+      bottomBox.id = TV_BOTTOM_BOX_ID;
+      bottomBox.style.cssText =
+        'position:fixed;left:8%;right:8%;bottom:52px;text-align:center;pointer-events:none;z-index:2147483647;display:none;';
+      body.appendChild(bottomBox);
+      this.bottomBoxEl = bottomBox;
+    } else if (this.bottomBoxEl.parentNode !== body) {
+      body.appendChild(this.bottomBoxEl);
+    }
+
+    if (!this.statusEl || !document.getElementById(TV_STATUS_ID)) {
+      const status = document.createElement('div');
+      status.id = TV_STATUS_ID;
+      status.style.cssText =
+        "position:fixed;top:28px;left:120px;max-width:680px;padding:10px 18px;border-radius:10px;background:rgba(15,20,30,0.88);border:1px solid rgba(255,204,0,0.65);color:#F3F4F6;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;font-size:20px;line-height:1.35;z-index:2147483647;pointer-events:none;display:none;";
+      body.appendChild(status);
+      this.statusEl = status;
+    } else if (this.statusEl.parentNode !== body) {
+      body.appendChild(this.statusEl);
+    }
+
+    if (!this.enLineEl) {
+      const enLine = document.createElement('div');
+      enLine.style.cssText = LINE_BASE_CSS + 'margin-bottom:6px;';
+      this.enLineEl = enLine;
+    }
+    if (!this.zhLineEl) {
+      const zhLine = document.createElement('div');
+      zhLine.style.cssText = LINE_BASE_CSS;
+      this.zhLineEl = zhLine;
+    }
+
+    this.syncLayoutDom(false);
+    this.applyTypography();
+    this.refreshVisibility();
     return true;
   }
 

@@ -197,8 +197,10 @@ function splitTargetTextAcrossSilenceRanges(
   }
 
   // Fallback: split proportionally at nearest clause punctuation (or character/word boundary)
-  const clauseParts = trimmed
-    .split(/(?<=[。？！；，、,.?!;:])\s*/u)
+  const clauseParts = (
+    trimmed.match(/[^。？！；，、,.?!;:]+[。？！；，、,.?!;:]*|[。？！；，、,.?!;:]+/gu) ??
+    []
+  )
     .map((s) => s.trim())
     .filter(Boolean);
 

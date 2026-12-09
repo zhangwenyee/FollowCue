@@ -13,10 +13,17 @@ import {
   type TvSettings,
 } from './tvStorage';
 
-const PANEL_STYLE_ID = 'followcue-tv-settings-style';
 const PANEL_ROOT_ID = 'followcue-tv-settings-root';
 const TRIPLE_UP_WINDOW_MS = 2500;
 const KEY_BOUNCE_MS = 40;
+
+const ROW_BASE_CSS =
+  'display:flex;align-items:center;justify-content:space-between;padding:10px 16px;' +
+  'border-radius:10px;margin-bottom:6px;font-size:21px;';
+const ROW_NORMAL_CSS =
+  ROW_BASE_CSS + 'background:rgba(255,255,255,0.05);border:2px solid transparent;';
+const ROW_FOCUSED_CSS =
+  ROW_BASE_CSS + 'background:rgba(255,204,0,0.24);border:2px solid #FFCC00;';
 
 const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
   { id: 'bilingual', label: '底部双语（外语在上 / 中文在下）' },
@@ -95,8 +102,8 @@ interface PanelRowSpec {
 }
 
 /**
- * Siri Remote friendly settings overlay for Apple TV Cobalt.
- * Triggered via triple-ArrowUp within 2.5s or `window.FollowCueTV.openSettings()`.
+ * Siri Remote friendly settings overlay for Apple TV Cobalt using explicit inline styles
+ * mounted directly onto document.body. Triggered via triple-ArrowUp within 2.5s.
  */
 export class TvSettingsPanel {
   private settings: TvSettings;
@@ -299,10 +306,6 @@ export class TvSettingsPanel {
     if (this.rootEl?.parentNode) {
       this.rootEl.parentNode.removeChild(this.rootEl);
     }
-    const styleEl = document.getElementById(PANEL_STYLE_ID);
-    if (styleEl?.parentNode) {
-      styleEl.parentNode.removeChild(styleEl);
-    }
     this.rootEl = null;
   }
 
@@ -461,84 +464,6 @@ export class TvSettingsPanel {
     const body = document.body;
     if (!body) return false;
 
-    if (!document.getElementById(PANEL_STYLE_ID)) {
-      const style = document.createElement('style');
-      style.id = PANEL_STYLE_ID;
-      style.textContent = `
-#${PANEL_ROOT_ID} {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 2147483645;
-  background: rgba(6, 10, 18, 0.78);
-  display: none;
-  align-items: center;
-  justify-content: center;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-}
-#${PANEL_ROOT_ID} .fc-tv-dialog {
-  width: 920px;
-  max-width: 90%;
-  background: rgba(18, 24, 36, 0.96);
-  border: 2px solid rgba(255, 204, 0, 0.55);
-  border-radius: 18px;
-  padding: 26px 30px;
-  color: #F3F4F6;
-}
-#${PANEL_ROOT_ID} .fc-tv-title {
-  font-size: 30px;
-  font-weight: 700;
-  color: #FFCC00;
-  margin-bottom: 6px;
-}
-#${PANEL_ROOT_ID} .fc-tv-hint {
-  font-size: 18px;
-  color: #9CA3AF;
-  margin-bottom: 18px;
-}
-#${PANEL_ROOT_ID} .fc-tv-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  border-radius: 10px;
-  margin-bottom: 6px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 2px solid transparent;
-  font-size: 21px;
-}
-#${PANEL_ROOT_ID} .fc-tv-row[data-focused="true"] {
-  background: rgba(255, 204, 0, 0.22);
-  border: 2px solid #FFCC00;
-}
-#${PANEL_ROOT_ID} .fc-tv-val {
-  color: #FDE68A;
-  font-weight: 600;
-}
-#${PANEL_ROOT_ID} .fc-tv-input {
-  width: 100%;
-  margin: 8px 0 10px 0;
-  padding: 10px 14px;
-  font-size: 20px;
-  border-radius: 8px;
-  border: 1px solid #FFCC00;
-  background: #0B101B;
-  color: #FFF;
-  display: none;
-  box-sizing: border-box;
-}
-#${PANEL_ROOT_ID} .fc-tv-test-status {
-  margin-top: 8px;
-  font-size: 19px;
-  color: #93C5FD;
-  min-height: 24px;
-}
-`;
-      (document.head || body).appendChild(style);
-    }
-
     if (this.rootEl && this.rootEl.parentNode !== body) {
       body.appendChild(this.rootEl);
     }
@@ -546,16 +471,19 @@ export class TvSettingsPanel {
     if (!this.rootEl || !document.getElementById(PANEL_ROOT_ID)) {
       const root = document.createElement('div');
       root.id = PANEL_ROOT_ID;
+      root.style.cssText =
+        "position:fixed;top:0;left:0;width:100%;height:100%;z-index:2147483647;background:rgba(6,10,18,0.82);display:none;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;";
 
       const dialog = document.createElement('div');
-      dialog.className = 'fc-tv-dialog';
+      dialog.style.cssText =
+        'width:920px;max-width:90%;background:rgba(18,24,36,0.96);border:2px solid rgba(255,204,0,0.65);border-radius:18px;padding:26px 30px;color:#F3F4F6;';
 
       const title = document.createElement('div');
-      title.className = 'fc-tv-title';
+      title.style.cssText = 'font-size:30px;font-weight:700;color:#FFCC00;margin-bottom:6px;';
       title.textContent = '随声字幕 · FollowCue TV 设置';
 
       const hint = document.createElement('div');
-      hint.className = 'fc-tv-hint';
+      hint.style.cssText = 'font-size:18px;color:#9CA3AF;margin-bottom:18px;';
       hint.textContent = '遥控器 ↑/↓ 切换项目 · ←/→ 调整选项 · 确认键编辑或执行 · 返回键保存退出';
 
       const list = document.createElement('div');
@@ -564,11 +492,11 @@ export class TvSettingsPanel {
 
       for (const spec of this.rows) {
         const row = document.createElement('div');
-        row.className = 'fc-tv-row';
+        row.style.cssText = ROW_NORMAL_CSS;
         const labelSpan = document.createElement('span');
         labelSpan.textContent = spec.label;
         const valSpan = document.createElement('span');
-        valSpan.className = 'fc-tv-val';
+        valSpan.style.cssText = 'color:#FDE68A;font-weight:600;';
         row.appendChild(labelSpan);
         row.appendChild(valSpan);
         list.appendChild(row);
@@ -578,7 +506,8 @@ export class TvSettingsPanel {
         if (spec.isInputRow) {
           const input = document.createElement('input');
           input.type = 'text';
-          input.className = 'fc-tv-input';
+          input.style.cssText =
+            'width:100%;margin:8px 0 10px 0;padding:10px 14px;font-size:20px;border-radius:8px;border:1px solid #FFCC00;background:#0B101B;color:#FFF;display:none;box-sizing:border-box;';
           input.placeholder = '输入 API Key 后按确认保存';
           input.addEventListener('blur', () => this.commitApiKeyInput());
           list.appendChild(input);
@@ -587,7 +516,7 @@ export class TvSettingsPanel {
       }
 
       const testStatus = document.createElement('div');
-      testStatus.className = 'fc-tv-test-status';
+      testStatus.style.cssText = 'margin-top:8px;font-size:19px;color:#93C5FD;min-height:24px;';
 
       dialog.appendChild(title);
       dialog.appendChild(hint);
@@ -611,7 +540,7 @@ export class TvSettingsPanel {
       const rowEl = this.rowElements[i];
       const valEl = this.rowValueElements[i];
       if (!rowEl || !valEl) continue;
-      rowEl.setAttribute('data-focused', i === this.focusedIndex ? 'true' : 'false');
+      rowEl.style.cssText = i === this.focusedIndex ? ROW_FOCUSED_CSS : ROW_NORMAL_CSS;
       valEl.textContent = spec.getValue(this.settings);
     }
     if (this.keyInputEl) {
