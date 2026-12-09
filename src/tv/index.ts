@@ -4,6 +4,10 @@ import {
   extractVideoIdFromTvLocation,
   TvCaptionSource,
 } from './tvCaptionSource';
+import {
+  applyYouTubeAppLanguage,
+  healYouTubeLanguageOnBoot,
+} from './tvLanguage';
 import { TvSubtitleOverlay } from './tvOverlay';
 import { TvSettingsPanel } from './tvSettingsPanel';
 import {
@@ -56,7 +60,8 @@ class FollowCueTvApp {
     this.settings = loadTvSettings();
     this.overlay = new TvSubtitleOverlay(
       this.settings.displayMode,
-      this.settings.fontScale,
+      this.settings.enFontSize,
+      this.settings.zhFontSize,
     );
 
     this.syncController = new TimelineSyncController({
@@ -121,6 +126,10 @@ class FollowCueTvApp {
         this.loadingSessionKey = '';
         void this.maybeStartForCurrentVideo(true);
       },
+      onApplyAppLanguage: (lang) => {
+        this.settings = saveTvSettings({ ...this.settings, appLanguage: lang });
+        applyYouTubeAppLanguage(lang, true);
+      },
       onHint: (msg) => {
         this.overlay.showStatus(msg, 'info', 1800);
       },
@@ -128,12 +137,14 @@ class FollowCueTvApp {
   }
 
   public start(): void {
+    healYouTubeLanguageOnBoot(this.settings.appLanguage);
     this.captionSource.install();
     this.captionSource.setNativeCaptionsHidden(this.settings.enabled);
     this.attachPublicApi();
     this.showInitialStatus();
 
     const onDomReady = () => {
+      healYouTubeLanguageOnBoot(this.settings.appLanguage);
       this.overlay.ensureReady();
       this.tickWatchdog();
     };
@@ -194,7 +205,11 @@ class FollowCueTvApp {
     const prev = this.settings;
     this.settings = saveTvSettings(next);
     this.settingsPanel.updateSettings(this.settings);
-    this.overlay.applyStyleConfig(this.settings.displayMode, this.settings.fontScale);
+    this.overlay.applyStyleConfig(
+      this.settings.displayMode,
+      this.settings.enFontSize,
+      this.settings.zhFontSize,
+    );
     this.captionSource.setNativeCaptionsHidden(this.settings.enabled);
 
     if (!this.settings.enabled) {

@@ -9,6 +9,10 @@ import type { ActiveProviderId } from '../shared/types';
 
 export type TvDisplayMode = 'bilingual' | 'split' | 'source-only';
 export type TvFontScale = 'normal' | 'large' | 'xlarge';
+export type TvAppLanguage = 'auto' | 'zh-CN' | 'zh-TW' | 'en' | 'ja';
+
+export const MIN_TV_FONT_SIZE = 24;
+export const MAX_TV_FONT_SIZE = 72;
 
 export interface TvProviderPromptConfig {
   apiKey: string;
@@ -25,6 +29,9 @@ export interface TvSettings {
   enabled: boolean;
   displayMode: TvDisplayMode;
   fontScale: TvFontScale;
+  enFontSize: number;
+  zhFontSize: number;
+  appLanguage: TvAppLanguage;
   filterAmbientSounds: boolean;
   provider: {
     active: ActiveProviderId;
@@ -41,6 +48,9 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   enabled: true,
   displayMode: 'bilingual',
   fontScale: 'normal',
+  enFontSize: 44,
+  zhFontSize: 40,
+  appLanguage: 'auto',
   filterAmbientSounds: true,
   provider: {
     active: 'gemini',
@@ -60,11 +70,21 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   },
 };
 
+export function clampTvFontSize(raw: unknown, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return fallback;
+  }
+  return Math.max(MIN_TV_FONT_SIZE, Math.min(MAX_TV_FONT_SIZE, Math.round(raw)));
+}
+
 export function cloneTvSettings(src: TvSettings): TvSettings {
   return {
     enabled: src.enabled,
     displayMode: src.displayMode,
     fontScale: src.fontScale,
+    enFontSize: src.enFontSize,
+    zhFontSize: src.zhFontSize,
+    appLanguage: src.appLanguage,
     filterAmbientSounds: src.filterAmbientSounds,
     provider: {
       active: src.provider.active,
@@ -122,6 +142,25 @@ export function mergeTvSettings(partial?: Partial<TvSettings> | null): TvSetting
       ? partial.fontScale
       : base.fontScale;
 
+  const legacySizes =
+    fontScale === 'xlarge'
+      ? { en: 60, zh: 56 }
+      : fontScale === 'large'
+        ? { en: 52, zh: 48 }
+        : { en: base.enFontSize, zh: base.zhFontSize };
+
+  const enFontSize = clampTvFontSize(partial.enFontSize, legacySizes.en);
+  const zhFontSize = clampTvFontSize(partial.zhFontSize, legacySizes.zh);
+
+  const appLanguage: TvAppLanguage =
+    partial.appLanguage === 'auto' ||
+    partial.appLanguage === 'zh-CN' ||
+    partial.appLanguage === 'zh-TW' ||
+    partial.appLanguage === 'en' ||
+    partial.appLanguage === 'ja'
+      ? partial.appLanguage
+      : base.appLanguage;
+
   const activeProvider: ActiveProviderId =
     partial.provider?.active === 'openai' ? 'openai' : 'gemini';
 
@@ -129,6 +168,9 @@ export function mergeTvSettings(partial?: Partial<TvSettings> | null): TvSetting
     enabled: partial.enabled ?? base.enabled,
     displayMode,
     fontScale,
+    enFontSize,
+    zhFontSize,
+    appLanguage,
     filterAmbientSounds: partial.filterAmbientSounds ?? base.filterAmbientSounds,
     provider: {
       active: activeProvider,

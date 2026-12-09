@@ -7,10 +7,13 @@ import {
 } from '../shared/defaults';
 import { getTvUiScale, tvPx } from './tvScale';
 import {
+  clampTvFontSize,
   cloneTvSettings,
   getActiveTvCredentials,
+  MAX_TV_FONT_SIZE,
+  MIN_TV_FONT_SIZE,
+  type TvAppLanguage,
   type TvDisplayMode,
-  type TvFontScale,
   type TvSettings,
 } from './tvStorage';
 
@@ -42,9 +45,9 @@ interface CobaltOnScreenKeyboard {
 function buildRowCss(scale: number, focused: boolean): string {
   const base =
     `display:flex;align-items:center;justify-content:space-between;` +
-    `padding:${tvPx(8, scale)} ${tvPx(20, scale)};` +
-    `border-radius:${tvPx(10, scale)};margin-bottom:${tvPx(6, scale)};` +
-    `font-size:${tvPx(24, scale)};`;
+    `padding:${tvPx(7, scale)} ${tvPx(18, scale)};` +
+    `border-radius:${tvPx(10, scale)};margin-bottom:${tvPx(5, scale)};` +
+    `font-size:${tvPx(22, scale)};`;
   const borderW = tvPx(2, scale);
   return focused
     ? `${base}background-color:#3B3314;border:${borderW} solid #FFCC00;color:#FFFFFF;`
@@ -69,10 +72,12 @@ const DISPLAY_MODES: readonly { id: TvDisplayMode; label: string }[] = [
   { id: 'source-only', label: '仅原声字幕' },
 ];
 
-const FONT_SCALES: readonly { id: TvFontScale; label: string }[] = [
-  { id: 'normal', label: '标准' },
-  { id: 'large', label: '偏大' },
-  { id: 'xlarge', label: '超大' },
+const APP_LANGUAGES: readonly { id: TvAppLanguage; label: string }[] = [
+  { id: 'auto', label: '跟随默认' },
+  { id: 'zh-CN', label: '简体中文（按确认应用）' },
+  { id: 'zh-TW', label: '繁體中文（按确认应用）' },
+  { id: 'en', label: 'English（按确认应用）' },
+  { id: 'ja', label: '日本語（按确认应用）' },
 ];
 
 const VK_LOWER_ROWS: readonly string[][] = [
@@ -145,6 +150,7 @@ function isCancelBackKey(ev: KeyboardEvent): boolean {
 export interface TvSettingsPanelCallbacks {
   onSettingsChanged: (next: TvSettings) => void;
   onRetranslateRequested: () => void;
+  onApplyAppLanguage?: (lang: TvAppLanguage) => void;
   onOpenChanged?: (open: boolean) => void;
   onHint?: (message: string) => void;
 }
@@ -222,19 +228,49 @@ export class TvSettingsPanel {
       },
     },
     {
-      id: 'fontScale',
-      label: '电视端字号',
-      getValue: (s) =>
-        FONT_SCALES.find((f) => f.id === s.fontScale)?.label ?? s.fontScale,
+      id: 'enFontSize',
+      label: '外文字幕字号',
+      getValue: (s) => `${s.enFontSize}px（←/→ 调节）`,
       onStep: (s, delta) => {
-        const idx = FONT_SCALES.findIndex((f) => f.id === s.fontScale);
-        s.fontScale =
-          FONT_SCALES[cycleIndex(Math.max(0, idx), FONT_SCALES.length, delta)].id;
+        s.enFontSize = clampTvFontSize(s.enFontSize + delta * 2, s.enFontSize);
       },
       onActivate: (s) => {
-        const idx = FONT_SCALES.findIndex((f) => f.id === s.fontScale);
-        s.fontScale =
-          FONT_SCALES[cycleIndex(Math.max(0, idx), FONT_SCALES.length, 1)].id;
+        const next = s.enFontSize + 4;
+        s.enFontSize =
+          next > MAX_TV_FONT_SIZE
+            ? MIN_TV_FONT_SIZE
+            : clampTvFontSize(next, s.enFontSize);
+      },
+    },
+    {
+      id: 'zhFontSize',
+      label: '中文字幕字号',
+      getValue: (s) => `${s.zhFontSize}px（←/→ 调节）`,
+      onStep: (s, delta) => {
+        s.zhFontSize = clampTvFontSize(s.zhFontSize + delta * 2, s.zhFontSize);
+      },
+      onActivate: (s) => {
+        const next = s.zhFontSize + 4;
+        s.zhFontSize =
+          next > MAX_TV_FONT_SIZE
+            ? MIN_TV_FONT_SIZE
+            : clampTvFontSize(next, s.zhFontSize);
+      },
+    },
+    {
+      id: 'appLanguage',
+      label: 'YouTube 界面语言',
+      getValue: (s) =>
+        APP_LANGUAGES.find((l) => l.id === s.appLanguage)?.label ?? s.appLanguage,
+      onStep: (s, delta) => {
+        const idx = APP_LANGUAGES.findIndex((l) => l.id === s.appLanguage);
+        s.appLanguage =
+          APP_LANGUAGES[cycleIndex(Math.max(0, idx), APP_LANGUAGES.length, delta)].id;
+      },
+      onActivate: (s) => {
+        this.testStatusText = '正在应用界面语言并刷新 YouTube…';
+        this.renderRows();
+        this.callbacks.onApplyAppLanguage?.(s.appLanguage);
       },
     },
     {

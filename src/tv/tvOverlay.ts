@@ -1,6 +1,6 @@
 import type { SubtitleCue } from '../shared/types';
 import { getTvUiScale, tvPx } from './tvScale';
-import type { TvDisplayMode, TvFontScale } from './tvStorage';
+import { clampTvFontSize, type TvDisplayMode } from './tvStorage';
 
 const TV_FONT_STYLE_ID = 'followcue-tv-font-style';
 const TV_TOP_BOX_ID = 'followcue-tv-top-box';
@@ -9,20 +9,14 @@ const TV_STATUS_ID = 'followcue-tv-status-pill';
 const SMILEY_FONT_CDN =
   'https://cdn.jsdelivr.net/gh/zhangwenyee/FollowCue@feat/apple-tv/public/fonts/SmileySans-Oblique.woff2';
 
-const FONT_SIZE_BY_SCALE: Record<TvFontScale, { en: number; zh: number }> = {
-  normal: { en: 38, zh: 44 },
-  large: { en: 46, zh: 54 },
-  xlarge: { en: 54, zh: 64 },
-};
-
 function buildLineBaseCss(scale: number): string {
   const s2 = tvPx(2, scale);
   const s6 = tvPx(6, scale);
   const s3 = tvPx(3, scale);
   const s1 = tvPx(1, scale);
   return (
-    "font-family:'FollowCueSmiley',-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;" +
-    'color:#FFCC00;font-weight:700;line-height:1.28;letter-spacing:0.3px;' +
+    'font-family:"FollowCueSmiley","PingFang SC",sans-serif;' +
+    'color:#FFCC00;font-weight:400;font-style:normal;line-height:1.28;letter-spacing:0.4px;' +
     `text-shadow:0 ${s2} ${s6} rgba(0,0,0,0.96),0 0 ${s3} rgba(0,0,0,0.96),` +
     `-${s1} -${s1} 0 rgba(0,0,0,0.85),${s1} -${s1} 0 rgba(0,0,0,0.85),` +
     `-${s1} ${s1} 0 rgba(0,0,0,0.85),${s1} ${s1} 0 rgba(0,0,0,0.85);`
@@ -50,14 +44,16 @@ export class TvSubtitleOverlay {
   private currentStatus: PendingStatus | null = null;
 
   private displayMode: TvDisplayMode = 'bilingual';
-  private fontScale: TvFontScale = 'normal';
+  private enFontSize = 44;
+  private zhFontSize = 40;
   private lastUiScale = 0;
   private lastEn = '';
   private lastZh = '';
 
-  constructor(displayMode: TvDisplayMode, fontScale: TvFontScale) {
+  constructor(displayMode: TvDisplayMode, enFontSize = 44, zhFontSize = 40) {
     this.displayMode = displayMode;
-    this.fontScale = fontScale;
+    this.enFontSize = clampTvFontSize(enFontSize, 44);
+    this.zhFontSize = clampTvFontSize(zhFontSize, 40);
     this.ensureReady();
   }
 
@@ -71,10 +67,15 @@ export class TvSubtitleOverlay {
     return mounted;
   }
 
-  public applyStyleConfig(displayMode: TvDisplayMode, fontScale: TvFontScale): void {
+  public applyStyleConfig(
+    displayMode: TvDisplayMode,
+    enFontSize: number,
+    zhFontSize: number,
+  ): void {
     const modeChanged = this.displayMode !== displayMode;
     this.displayMode = displayMode;
-    this.fontScale = fontScale;
+    this.enFontSize = clampTvFontSize(enFontSize, 44);
+    this.zhFontSize = clampTvFontSize(zhFontSize, 40);
     this.ensureReady();
     this.syncLayoutDom(modeChanged);
     this.applyTypography();
@@ -182,9 +183,8 @@ export class TvSubtitleOverlay {
       const style = document.createElement('style');
       style.id = TV_FONT_STYLE_ID;
       style.textContent =
-        "@font-face{font-family:'FollowCueSmiley';src:url('" +
-        SMILEY_FONT_CDN +
-        "') format('woff2');font-weight:normal;font-style:normal;font-display:swap;}";
+        `@font-face{font-family:"FollowCueSmiley";src:url("${SMILEY_FONT_CDN}") format("woff2");font-weight:400;font-style:normal;}` +
+        `@font-face{font-family:"FollowCueSmiley";src:url("${SMILEY_FONT_CDN}") format("woff2");font-weight:700;font-style:normal;}`;
       (document.head || body).appendChild(style);
     }
 
@@ -284,12 +284,11 @@ export class TvSubtitleOverlay {
 
   private applyTypography(): void {
     const s = getTvUiScale();
-    const sizes = FONT_SIZE_BY_SCALE[this.fontScale];
     if (this.enLineEl) {
-      this.enLineEl.style.fontSize = tvPx(sizes.en, s);
+      this.enLineEl.style.fontSize = tvPx(this.enFontSize, s);
     }
     if (this.zhLineEl) {
-      this.zhLineEl.style.fontSize = tvPx(sizes.zh, s);
+      this.zhLineEl.style.fontSize = tvPx(this.zhFontSize, s);
     }
   }
 

@@ -13,6 +13,7 @@ import {
   saveTvSettings,
   TvBatchCache,
 } from '../src/tv/tvStorage';
+import { buildPrefCookieValue, normalizeYouTubeLanguage } from '../src/tv/tvLanguage';
 import { getTvUiScale, tvPx } from '../src/tv/tvScale';
 import { TvTranslator } from '../src/tv/tvTranslator';
 
@@ -232,5 +233,34 @@ describe('FollowCue TV Storage & In-Process Translator', () => {
     expect(tvPx(24)).toBe('24px');
     expect(tvPx(24, 2)).toBe('48px');
     expect(tvPx(36, 1.5)).toBe('54px');
+  });
+
+  it('persists independent en/zh font sizes, clamps bounds, and preserves PREF cookie flags', () => {
+    expect(DEFAULT_TV_SETTINGS.enFontSize).toBe(44);
+    expect(DEFAULT_TV_SETTINGS.zhFontSize).toBe(40);
+    expect(DEFAULT_TV_SETTINGS.appLanguage).toBe('auto');
+
+    const store = new MemoryStorage();
+    const saved = saveTvSettings(
+      mergeTvSettings({
+        enFontSize: 120,
+        zhFontSize: 12,
+        appLanguage: 'zh-CN',
+      }),
+      store,
+    );
+    expect(saved.enFontSize).toBe(72);
+    expect(saved.zhFontSize).toBe(24);
+    expect(saved.appLanguage).toBe('zh-CN');
+
+    const reloaded = loadTvSettings(store);
+    expect(reloaded.enFontSize).toBe(72);
+    expect(reloaded.zhFontSize).toBe(24);
+    expect(reloaded.appLanguage).toBe('zh-CN');
+
+    expect(normalizeYouTubeLanguage('zh_Hans')).toBe('zh-CN');
+    expect(buildPrefCookieValue('VISITOR_INFO=abc; PREF=f6=40000&hl=en&tz=Asia.Shanghai', 'zh-CN')).toBe(
+      'f6=40000&tz=Asia.Shanghai&hl=zh-CN',
+    );
   });
 });
